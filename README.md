@@ -421,28 +421,68 @@ The Code Validator is a **quality gate** placed between code generation and test
 |---|---|
 | **Prompt file** | `agents/testing_prompt.txt` |
 | **Model** | Configured in `config.yaml` |
-| **Input** | Complete generated codebase |
-| **Output** | `testing/TEST_REPORT.md` — actual test files + test run results |
-| **Purpose** | Writes and runs real test code; captures ALL errors (build, runtime, test failures) |
+| **Input** | Complete generated codebase (provided as structured file paths + contents) |
+| **Output** | `testing/TEST_REPORT.md` — structured report of ALL errors found |
+| **Purpose** | **Runs the actual project** (install → build → execute → test) and captures every error with exact file paths and line numbers |
 
-The Testing Agent is strictly forbidden from fixing bugs — its only job is to **discover and report** all failures with precise file paths and line numbers.
+The Testing Agent's **primary job is to run the project**, not just write tests. It is strictly forbidden from fixing bugs — its only job is to discover, execute, and report all failures.
 
-**Critical Rules:**
-- Writes ACTUAL test code (never shell commands, never directory trees, never placeholders)
-- Executes real commands and captures real output
-- Reports exact error messages with file paths, line numbers, and stack traces
-- Detects project type (frontend-only / backend-only / full-stack) and adapts test strategy
+**What it actually does (in order):**
+1. **Analyzes the codebase** — Reviews the provided file structure and contents to understand what was generated
+2. **Detects project type** — Determines if the project is `frontend-only`, `backend-only`, or `full-stack` by inspecting directory structure and files
+3. **Installs dependencies** — Runs `npm install` (or equivalent) in each sub-project
+4. **Builds the project** — Runs `npm run build` and captures all compilation/bundling errors
+5. **Runs the project** — Starts the dev server (`npm run dev` / `npm start`) and captures runtime errors
+6. **Runs existing tests** — Executes `npm run test` if a test script exists
+7. **Writes test files** — Generates actual test code files (`.test.ts` / `.spec.ts`) using Vitest/Jest/Playwright
+8. **Produces the report** — Writes `TEST_REPORT.md` with all findings
+
+**Execution sequences used:**
+
+*For frontend-only projects:*
+```bash
+npm install
+npm run build
+timeout 10s npm run dev       # capture startup errors
+npm run test                  # run existing tests
+node --check <file>.js        # syntax check vanilla JS projects
+```
+
+*For full-stack projects:*
+```bash
+cd backend && npm install && npm run build
+cd frontend && npm install && npm run build
+# Start backend in background, wait 5s, then start frontend
+npm run test
+```
+
+**Strict rules enforced:**
+- Executes **REAL commands** — never simulates or imagines output
+- Captures **EXACT error messages** with file paths and line numbers
+- Does **NOT fix bugs** and does **NOT modify code**
+- Does **NOT write shell commands in test files** — a dedicated section of the prompt explicitly guards against this common AI failure mode
+
+**Critical: Test File Generation Rules**
+
+When generating test code, every `.test.ts` / `.spec.ts` file MUST contain actual runnable test code using proper testing patterns — never shell commands, directory trees, or placeholder comments. The prompt enforces this with explicit ❌/✅ examples.
 
 **Test frameworks used:**
-- Frontend: Vitest + Testing Library + userEvent
-- Backend: Jest / Pytest depending on stack
-- E2E: Playwright / Cypress
+- Frontend unit/component tests: Vitest + `@testing-library/react` + `userEvent`
+- Backend tests: Jest (TypeScript/Node) / Pytest (Python)
+- E2E tests: Playwright (`test`, `expect`, `page.goto`, `page.fill`, `page.click`)
 
-**4 Testing Sub-Phases:**
-1. Unit tests — utility functions, hooks, pure logic
-2. Component tests — UI component rendering and interaction
-3. Integration tests — API endpoint + database layer
-4. E2E tests — critical user journeys (login, register, core workflows)
+**`TEST_REPORT.md` structure produced:**
+
+| Section | Contents |
+|---|---|
+| Project Type Detection | Type, has backend, has frontend, has package.json |
+| Dependency Installation | PASS / FAIL / SKIPPED + errors |
+| Build/Compilation | PASS / FAIL / SKIPPED + build errors |
+| Project Execution | Started PASS/FAIL + runtime errors |
+| Test Results | Tests run / passed / failed counts |
+| ALL ERRORS FOUND | Per-error: Type, File, Line, Message, Stack Trace |
+| Summary | Total counts + `PROCEED TO VERIFICATION` or `START BUG FIX LOOP` |
+| Errors for Fixer | `[File:Line] — error message` list for the Bug Analysis Agent |
 
 ---
 
