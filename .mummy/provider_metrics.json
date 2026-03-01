@@ -104,17 +104,17 @@
     "consecutive_failures": 0
   },
   "nvidia:qwen/qwen3-coder-480b-a35b-instruct": {
-    "total_requests": 47,
+    "total_requests": 48,
     "successful_requests": 46,
-    "failed_requests": 1,
+    "failed_requests": 2,
     "total_tokens": 866080,
     "total_latency_ms": 14852264,
     "min_latency_ms": 114754,
     "max_latency_ms": 2068990,
     "last_request_time": 1772385868.7217274,
-    "last_error_time": 1771487420.9053125,
-    "last_error_msg": "[Errno 22] Invalid argument",
-    "consecutive_failures": 0
+    "last_error_time": 1772394192.0450914,
+    "last_error_msg": "NVIDIA API call failed: Error code: 400 - {'status': 400, 'title': 'Bad Request', 'detail': \"Function id '7ce8beeb-bdce-472a-a8ac-d128be27118f': DEGRADED function cannot be invoked\"}\n\nTraceback:\nTrace",
+    "consecutive_failures": 1
   },
   "nvidia:qwen2.5-coder-32b-instruct": {
     "total_requests": 7,
@@ -169,17 +169,17 @@
     "consecutive_failures": 5
   },
   "openrouter:meta-llama/llama-3.3-70b-instruct:free": {
-    "total_requests": 80,
+    "total_requests": 81,
     "successful_requests": 52,
-    "failed_requests": 28,
+    "failed_requests": 29,
     "total_tokens": 1131490,
     "total_latency_ms": 1991840,
     "min_latency_ms": 0,
     "max_latency_ms": 0,
     "last_request_time": 1771303437.5734768,
-    "last_error_time": 1772384704.8369234,
+    "last_error_time": 1772394190.2902055,
     "last_error_msg": "OpenRouter API call failed: Error code: 402 - {'error': {'message': 'Provider returned error', 'code': 402, 'metadata': {'raw': '{\"error\":\"API key USD spend limit exceeded. Your account may still have",
-    "consecutive_failures": 10
+    "consecutive_failures": 11
   },
   "openrouter:mistralai/mistral-small-24b-instruct-2501:free": {
     "total_requests": 4,
@@ -247,17 +247,17 @@
     "consecutive_failures": 3
   },
   "openrouter:nousresearch/hermes-3-405b-instruct:free": {
-    "total_requests": 19,
+    "total_requests": 20,
     "successful_requests": 6,
-    "failed_requests": 13,
+    "failed_requests": 14,
     "total_tokens": 122984,
     "total_latency_ms": 151309,
     "min_latency_ms": 0,
     "max_latency_ms": 0,
     "last_request_time": 1771262393.802799,
-    "last_error_time": 1772384706.5310125,
+    "last_error_time": 1772394191.1950748,
     "last_error_msg": "OpenRouter API call failed: Error code: 400 - {'error': {'message': 'nousresearch/hermes-3-405b-instruct:free is not a valid model ID', 'code': 400}, 'user_id': 'user_39iUv0I5DezrpU5PN2vU1UUdwnc'}\n\nTr",
-    "consecutive_failures": 10
+    "consecutive_failures": 11
   },
   "openrouter:nvidia/nemotron-nano-12b-v2-vl:free": {
     "total_requests": 7,
@@ -442,17 +442,17 @@
     "consecutive_failures": 11
   },
   "openrouter:microsoft/phi-3-mini-128k-instruct:free": {
-    "total_requests": 10,
+    "total_requests": 11,
     "successful_requests": 0,
-    "failed_requests": 10,
+    "failed_requests": 11,
     "total_tokens": 0,
     "total_latency_ms": 0,
     "min_latency_ms": 0,
     "max_latency_ms": 0,
     "last_request_time": 0,
-    "last_error_time": 1772384708.0009832,
+    "last_error_time": 1772394192.0380945,
     "last_error_msg": "OpenRouter API call failed: Error code: 404 - {'error': {'message': 'No endpoints found for microsoft/phi-3-mini-128k-instruct:free.', 'code': 404}, 'user_id': 'user_39iUv0I5DezrpU5PN2vU1UUdwnc'}\n\nTra",
-    "consecutive_failures": 10
+    "consecutive_failures": 11
   },
   "nvidia:deepseek-ai/deepseek-r1": {
     "total_requests": 1,
@@ -494,14 +494,14 @@
     "consecutive_failures": 1
   },
   "nvidia:meta/llama-3.1-70b-instruct": {
-    "total_requests": 130,
-    "successful_requests": 130,
+    "total_requests": 131,
+    "successful_requests": 131,
     "failed_requests": 0,
-    "total_tokens": 1552598,
-    "total_latency_ms": 1568971,
+    "total_tokens": 1565278,
+    "total_latency_ms": 1576437,
     "min_latency_ms": 4069,
     "max_latency_ms": 23986,
-    "last_request_time": 1772380410.6408033,
+    "last_request_time": 1772388968.195277,
     "last_error_time": 0,
     "last_error_msg": "",
     "consecutive_failures": 0
@@ -533,14 +533,14 @@
     "consecutive_failures": 0
   },
   "nvidia:nvidia/nemotron-3-nano-30b-a3b": {
-    "total_requests": 345,
-    "successful_requests": 344,
+    "total_requests": 349,
+    "successful_requests": 348,
     "failed_requests": 1,
-    "total_tokens": 8083643,
-    "total_latency_ms": 11665495,
+    "total_tokens": 8180437,
+    "total_latency_ms": 11769282,
     "min_latency_ms": 3990,
     "max_latency_ms": 243168,
-    "last_request_time": 1772380513.9220426,
+    "last_request_time": 1772389069.508432,
     "last_error_time": 1772108658.8325627,
     "last_error_msg": "API call failed after 3 retries: NVIDIA API call failed: Connection error.\n\nTraceback:\nTraceback (most recent call last):\n  File \"C:\\Users\\Sahil\\AppData\\Local\\Programs\\Python\\Python310\\lib\\site-packag",
     "consecutive_failures": 0
@@ -559,14 +559,14 @@
     "consecutive_failures": 0
   },
   "nvidia:minimaxai/minimax-m2.5": {
-    "total_requests": 66,
-    "successful_requests": 66,
+    "total_requests": 86,
+    "successful_requests": 86,
     "failed_requests": 0,
-    "total_tokens": 1159576,
-    "total_latency_ms": 11106200,
+    "total_tokens": 1473486,
+    "total_latency_ms": 11603658,
     "min_latency_ms": 1107,
     "max_latency_ms": 1143883,
-    "last_request_time": 1772383797.4772995,
+    "last_request_time": 1772397374.6529186,
     "last_error_time": 0,
     "last_error_msg": "",
     "consecutive_failures": 0

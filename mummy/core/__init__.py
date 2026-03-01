@@ -176,6 +176,13 @@ from .file_fixer import (
     create_fixer,
 )
 
+from .codebase_fixer import (
+    CodebaseFixer,
+    FixAttempt,
+    FIXER_SYSTEM_PROMPT,
+    get_fixer_tools,
+)
+
 __all__ = [
     # Types
     'WorkflowState',
@@ -287,6 +294,12 @@ __all__ = [
     'EditType',
     'FileFixerException',
     'create_fixer',
+    
+    # Codebase Fixer (real file access for LLM fixer agent)
+    'CodebaseFixer',
+    'FixAttempt',
+    'FIXER_SYSTEM_PROMPT',
+    'get_fixer_tools',
 ]
 
 __version__ = "2.0.0"

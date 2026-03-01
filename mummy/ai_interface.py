@@ -329,11 +329,22 @@ class AIInterface:
             system_prompt, user_message = self._truncate_to_fit_context(provider, system_prompt, user_message, model)
         
         # Check cache first (EC-AI-006)
+        # SKIP cache for fixer and coding agents — they need fresh responses each time
+        # especially during fix-as-you-go testing where the same error prompt may be retried
+        skip_cache_agents = {'fixer', 'bug_analysis', 'fix_planner', 'frontend_coding', 'backend_coding'}
+        use_cache = agent_name not in skip_cache_agents if agent_name else True
+        
         cache_key = self._generate_cache_key(system_prompt, user_message, model, provider, temperature)
-        cached_response = self._get_cached_response(cache_key)
-        if cached_response is not None:
-            print(f"[AI] Using cached response for {model}")
-            return cached_response
+        if use_cache:
+            cached_response = self._get_cached_response(cache_key)
+            if cached_response is not None:
+                print(f"[AI] Using cached response for {model}")
+                return cached_response
+        else:
+            # Invalidate any existing cache for this request
+            with self._cache_lock:
+                self._response_cache.pop(cache_key, None)
+            print(f"[AI] Cache skipped for {agent_name} agent (needs fresh response)")
         
         # Apply rate limiting (EC-AI-002)
         self._apply_rate_limit(provider)

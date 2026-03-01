@@ -39,6 +39,7 @@ from .core.contextual_memory import ContextualMemory
 from .core.knowledge_harvester import KnowledgeHarvester
 from .core.error_detector import ErrorDetector
 from .core.incremental_frontend import IncrementalFrontendGenerator
+from .core.codebase_fixer import CodebaseFixer
 # Import unified WorkflowState from core/types.py - this is the canonical source
 from .core.types import WorkflowState as UnifiedWorkflowState
 
@@ -6145,8 +6146,52 @@ export default apiClient;
                 f"Fix iterations used: {self.current_fix_iteration}\n"
             )
         
+        # Generate the TEST_REPORT.md that verification phase requires
+        self._generate_test_report_artifact(completion_pct, interactive_iteration)
+        
         self._generate_materialized_files_report()
         self.log_state_change(WorkflowState.TESTING, WorkflowState.VERIFICATION)
+    
+    def _generate_test_report_artifact(self, completion_pct: float, iterations: int):
+        """
+        Generate testing/TEST_REPORT.md from available test data.
+        
+        This ensures the verification phase always has a TEST_REPORT.md artifact
+        to read, combining data from interactive test reports and completion status.
+        """
+        report_parts = [f"# Test Report\n\n"]
+        report_parts.append(f"**Completion:** {completion_pct:.1f}%\n")
+        report_parts.append(f"**Test Iterations:** {iterations}\n")
+        report_parts.append(f"**Fix Iterations:** {self.current_fix_iteration}\n")
+        report_parts.append(f"**Status:** {'PASS' if completion_pct >= 100.0 else 'INCOMPLETE'}\n\n")
+        
+        # Include interactive test report if available
+        if self.artifact_manager.artifact_exists("testing/INTERACTIVE_TEST_REPORT.md"):
+            interactive_report = self.artifact_manager.read_artifact("testing/INTERACTIVE_TEST_REPORT.md")
+            report_parts.append("## Interactive Test Results\n\n")
+            report_parts.append(interactive_report)
+            report_parts.append("\n\n")
+        
+        # Include runtime errors if any
+        if self.artifact_manager.artifact_exists("testing/RUNTIME_ERRORS.md"):
+            runtime_errors = self.artifact_manager.read_artifact("testing/RUNTIME_ERRORS.md")
+            report_parts.append("## Runtime Errors\n\n")
+            report_parts.append(runtime_errors)
+            report_parts.append("\n\n")
+        
+        # Include completion/incomplete markers
+        if self.artifact_manager.artifact_exists("testing/TESTING_COMPLETE.md"):
+            complete_report = self.artifact_manager.read_artifact("testing/TESTING_COMPLETE.md")
+            report_parts.append("## Testing Status\n\n")
+            report_parts.append(complete_report)
+        elif self.artifact_manager.artifact_exists("testing/TESTING_INCOMPLETE.md"):
+            incomplete_report = self.artifact_manager.read_artifact("testing/TESTING_INCOMPLETE.md")
+            report_parts.append("## Testing Status\n\n")
+            report_parts.append(incomplete_report)
+        
+        full_report = "".join(report_parts)
+        self.artifact_manager.write_artifact("testing/TEST_REPORT.md", full_report)
+        print(f"[MANAGER] Generated testing/TEST_REPORT.md ({len(full_report)} chars)")
     
     def _run_fullstack_project(self) -> Dict[str, Any]:
         """
@@ -6442,6 +6487,16 @@ export default apiClient;
         
         return results
     
+    def _check_server_alive(self, url: str, timeout: float = 3.0) -> bool:
+        """Quick HTTP health check — returns True if server responds."""
+        import urllib.request
+        try:
+            req = urllib.request.Request(url, method='GET')
+            urllib.request.urlopen(req, timeout=timeout)
+            return True
+        except Exception:
+            return False
+
     def _get_server_info(self, run_results: Dict[str, Any]) -> Dict[str, Any]:
         """Extract server connection info from run results for the interactive tester."""
         return {
@@ -6456,56 +6511,1138 @@ export default apiClient;
     
     def _execute_interactive_testing(self, server_info: Dict[str, Any], run_results: Dict[str, Any]) -> str:
         """
-        Run the interactive tester agent against the RUNNING application.
+        FIX-AS-YOU-GO browser testing with Playwright.
         
-        The agent tests the app like a real user — clicking buttons, navigating pages,
-        testing forms, scrolling, checking responsive layout, testing API endpoints, etc.
+        Opens a VISIBLE browser. Tests pages ONE AT A TIME:
+        1. Navigate to page 1 → if broken → FIX immediately → verify fix → move on
+        2. Navigate to page 2 → if broken → FIX immediately → verify fix → move on
+        3. ... repeat for every page
+        4. Test interactions (nav links, buttons, forms)
+        5. Test API endpoints
+        6. Responsive checks
+        7. Feed all data to LLM for final report
         
-        Args:
-            server_info: Dict with frontend_url, backend_url, project_type
-            run_results: Full run results including server processes
+        This is efficient because one root-cause fix (e.g. missing export)
+        often resolves many pages at once.
+        
+        Falls back to HTTP-only testing if Playwright is unavailable.
+        """
+        import json as json_mod
+        import time as time_mod
+        
+        frontend_url = server_info.get("frontend_url", "http://localhost:5173")
+        backend_url = server_info.get("backend_url", "http://localhost:3000")
+        frontend_running = server_info.get("frontend_running", False)
+        backend_running = server_info.get("backend_running", False)
+        
+        # Discover routes and API endpoints
+        routes = self._discover_project_routes()
+        api_endpoints = self._discover_api_endpoints() if backend_running else []
+        
+        # Ensure root route exists
+        has_root = any(r.get("path") == "/" for r in routes)
+        if not has_root:
+            routes.insert(0, {"path": "/", "source": "root"})
+        
+        # ─── Try Playwright browser ───
+        tester = None
+        try:
+            from mummy.browser_tester import BrowserTester
             
-        Returns:
-            The interactive test report content (string)
+            print("[MANAGER] 🌐 FIX-AS-YOU-GO MODE: Launching visible browser...")
+            tester = BrowserTester(
+                project_root=self.project_root,
+                frontend_url=frontend_url,
+                backend_url=backend_url,
+                headless=False,
+                slow_mo=400
+            )
+            if not tester.launch():
+                print("[MANAGER] ⚠️ Browser launch failed — falling back to HTTP-only")
+                tester = None
+        except ImportError:
+            print("[MANAGER] ⚠️ Playwright not available — falling back to HTTP-only")
+        except Exception as e:
+            print(f"[MANAGER] ⚠️ Browser error ({e}) — falling back to HTTP-only")
+            tester = None
+        
+        # ─── Fallback: HTTP-only (no fix-as-you-go) ───
+        if tester is None:
+            print("[MANAGER] 🧪 HTTP-ONLY TESTING (no fix-as-you-go)...")
+            real_test_results = self._http_fallback_testing(
+                frontend_url, backend_url, frontend_running, backend_running,
+                routes, api_endpoints, server_info
+            )
+            return self._finalize_test_report(real_test_results, routes, server_info)
+        
+        # ─── Browser is open — user watches everything ───
+        print("[MANAGER] 🌐 Browser open! Testing pages one-by-one with immediate fixes...")
+        
+        # Health checks
+        if frontend_running:
+            tester.check_server_health(frontend_url, "frontend")
+        if backend_running:
+            tester.check_server_health(backend_url, "backend")
+        
+        # ─── FIX-AS-YOU-GO PAGE TESTING ───
+        # Uses CodebaseFixer — the fixer agent has REAL file read/write/edit access
+        # just like a human developer with an IDE open.
+        MAX_FIX_ATTEMPTS_PER_PAGE = 3
+        MAX_TOTAL_FIXES = 15
+        total_fixes_applied = 0
+        
+        # Initialize the codebase fixer — gives the LLM real file system access
+        codebase_fixer = CodebaseFixer(
+            project_root=self.project_root,
+            ai_interface=self.ai_interface,
+            config=self.config,
+            max_tool_rounds=50,
+        )
+        
+        # Build codebase summary once (used by fixer for context)
+        codebase_summary = self._build_codebase_summary_for_tester()
+        
+        frontend_routes = [r for r in routes if r.get("type") != "api"]
+        
+        for route_idx, route_info in enumerate(frontend_routes):
+            route_path = route_info.get("path", "/")
+            
+            print(f"\n[MANAGER] ═══ PAGE {route_idx + 1}/{len(frontend_routes)}: {route_path} ═══")
+            
+            # Test page
+            result = tester.test_page(route_path)
+            
+            # If page passed, store and move on
+            if result["passed"]:
+                print(f"[MANAGER] ✅ {route_path} — PASSED! Moving to next page.")
+                tester.add_page_result(result)
+                continue
+            
+            # Page failed — try to fix it
+            if result["issues"] and total_fixes_applied < MAX_TOTAL_FIXES:
+                fix_succeeded = False
+                # Build comprehensive issue string that includes F12 console errors
+                # Console errors are the REAL diagnosis — issues[] may just say "Navigation error"
+                issues_str = "; ".join(result["issues"][:3])
+                console_errs = result.get("console_errors_on_page", [])
+                if console_errs:
+                    # Prepend the actual F12 errors — they're more useful than the generic issues
+                    f12_summary = "; ".join(e[:200] for e in console_errs[:3])
+                    issues_str = f"F12 Console: {f12_summary} | {issues_str}"
+                
+                for fix_attempt in range(MAX_FIX_ATTEMPTS_PER_PAGE):
+                    print(f"\n[MANAGER] 🔧 FIX ATTEMPT {fix_attempt + 1}/{MAX_FIX_ATTEMPTS_PER_PAGE} for {route_path}")
+                    print(f"[MANAGER]    Issues: {issues_str}")
+                    
+                    # ─── STEP 1: Try DIRECT FIX first (no LLM needed) ───
+                    # This handles known error patterns like missing exports,
+                    # missing imports, etc. Much faster and more reliable.
+                    direct_fix_applied = self._try_direct_fix(result, route_path)
+                    
+                    if direct_fix_applied:
+                        total_fixes_applied += 1
+                        print("[MANAGER] ⏳ Waiting for dev server to hot-reload after direct fix...")
+                        time_mod.sleep(4)
+                        result = tester.retest_page(route_path)
+                        
+                        if result["passed"]:
+                            print(f"[MANAGER] ✅ DIRECT FIX WORKED! {route_path} now passes!")
+                            tester.record_fix(route_path, issues_str, "Direct fix applied", True)
+                            fix_succeeded = True
+                            break
+                        else:
+                            print(f"[MANAGER] ⚠️ Direct fix applied but page still failing, trying CodebaseFixer...")
+                    
+                    # ─── STEP 2: CodebaseFixer — LLM with REAL file access ───
+                    # The fixer agent can READ files, EDIT files, CREATE files,
+                    # SEARCH the codebase — just like a human developer.
+                    # It sees the actual code, understands the problem, and fixes it surgically.
+                    console_errors = result.get("console_errors_on_page", [])
+                    error_overlay = result.get("error_overlay_text", "")
+                    
+                    try:
+                        fix_result = codebase_fixer.fix_issue(
+                            issue_description=issues_str,
+                            route=route_path,
+                            console_errors=console_errors,
+                            error_overlay_text=error_overlay,
+                            codebase_summary=codebase_summary,
+                            extra_context=f"Page status code: {result.get('status_code', 'unknown')}\n"
+                                         f"Blank screen: {result.get('has_blank_screen', False)}\n"
+                                         f"Error overlay: {result.get('has_error_overlay', False)}\n"
+                                         f"DOM summary: {result.get('dom_summary', '')}",
+                        )
+                        
+                        total_fixes_applied += 1
+                        self.current_fix_iteration += 1
+                        
+                        if not fix_result.success:
+                            print(f"[MANAGER] ⚠️ CodebaseFixer couldn't fix: {fix_result.error or 'unknown'}")
+                            # Try server restart as fallback
+                            if fix_attempt == 0:
+                                print("[MANAGER] 🔄 Restarting servers for clean state...")
+                                self._kill_running_servers(run_results)
+                                time_mod.sleep(2)
+                                run_results = self._run_fullstack_project()
+                                time_mod.sleep(5)
+                                server_info = self._get_server_info(run_results)
+                                result = tester.retest_page(route_path)
+                                if result["passed"]:
+                                    print(f"[MANAGER] ✅ Server restart fixed {route_path}!")
+                                    tester.record_fix(route_path, issues_str, "Server restart", True)
+                                    fix_succeeded = True
+                                    break
+                            continue
+                        
+                        # Fixer made changes — wait for hot-reload and retest
+                        files_touched = fix_result.files_modified + fix_result.files_created
+                        print(f"[MANAGER] ⏳ Waiting for dev server to hot-reload... (files changed: {', '.join(files_touched[:5])})")
+                        time_mod.sleep(4)
+                        
+                        # Health check: ensure dev server is still alive after edit
+                        server_alive = self._check_server_alive(frontend_url)
+                        if not server_alive:
+                            print("[MANAGER] ⚠️ Dev server died after edit! Restarting...")
+                            self._kill_running_servers(run_results)
+                            time_mod.sleep(2)
+                            run_results = self._run_fullstack_project()
+                            time_mod.sleep(8)  # Extra time for cold start
+                            server_info = self._get_server_info(run_results)
+                            frontend_url = server_info.get("frontend_url", "http://localhost:5173")
+                            # Update tester's URL if needed
+                            if hasattr(tester, 'frontend_url'):
+                                tester.frontend_url = frontend_url
+                            print("[MANAGER] ✅ Dev server restarted")
+                        
+                        # Re-test the page
+                        result = tester.retest_page(route_path)
+                        
+                        if result["passed"]:
+                            fix_desc = f"CodebaseFixer: modified {', '.join(files_touched[:3])}"
+                            print(f"[MANAGER] ✅ FIX WORKED! {route_path} now passes!")
+                            tester.record_fix(route_path, issues_str, fix_desc, True)
+                            fix_succeeded = True
+                            break
+                        else:
+                            print(f"[MANAGER] ❌ Still failing after fix attempt {fix_attempt + 1}")
+                            
+                            # After first failure, try server restart
+                            if fix_attempt == 0:
+                                print("[MANAGER] 🔄 Restarting servers for clean state...")
+                                self._kill_running_servers(run_results)
+                                time_mod.sleep(2)
+                                run_results = self._run_fullstack_project()
+                                time_mod.sleep(5)
+                                server_info = self._get_server_info(run_results)
+                                result = tester.retest_page(route_path)
+                                if result["passed"]:
+                                    print(f"[MANAGER] ✅ Server restart fixed {route_path}!")
+                                    tester.record_fix(route_path, issues_str, "Full restart", True)
+                                    fix_succeeded = True
+                                    break
+                    
+                    except Exception as e:
+                        print(f"[MANAGER] ⚠️ CodebaseFixer error: {e}")
+                        # Fall back to legacy bug fix loop
+                        try:
+                            error_info = self._create_error_from_page_result(result, route_path)
+                            error_report = self._format_errors_for_fixer([error_info])
+                            self._execute_bug_fix_loop(error_report, [error_info])
+                            total_fixes_applied += 1
+                            self.current_fix_iteration += 1
+                            print("[MANAGER] ⏳ Waiting for dev server to hot-reload (legacy fixer)...")
+                            time_mod.sleep(4)
+                            result = tester.retest_page(route_path)
+                            if result["passed"]:
+                                print(f"[MANAGER] ✅ Legacy fixer worked! {route_path} now passes!")
+                                tester.record_fix(route_path, issues_str, "Legacy LLM fixer", True)
+                                fix_succeeded = True
+                                break
+                        except Exception as e2:
+                            print(f"[MANAGER] ⚠️ Legacy fixer also failed: {e2}")
+                            break
+                
+                if not fix_succeeded:
+                    tester.record_fix(
+                        route_path, issues_str,
+                        f"Failed after {MAX_FIX_ATTEMPTS_PER_PAGE} attempts", False
+                    )
+            
+            # Store final result for this page (pass or fail)
+            tester.add_page_result(result)
+        
+        # ─── INTERACTION TESTING ───
+        print("\n[MANAGER] ═══ TESTING INTERACTIONS ═══")
+        try:
+            tester.test_nav_links()
+            tester.test_buttons()
+            
+            # Find pages with forms and test them
+            form_routes = [r.get("path", "/") for r in frontend_routes
+                          if any(k in r.get("path", "").lower() for k in
+                                 ["login", "register", "signup", "contact", "settings", "profile", "create", "new", "edit"])]
+            for form_route in form_routes[:5]:
+                tester.test_form(form_route)
+        except Exception as e:
+            print(f"[MANAGER] ⚠️ Interaction testing error: {e}")
+        
+        # ─── API TESTING ───
+        if backend_running and api_endpoints:
+            print("\n[MANAGER] ═══ TESTING API ENDPOINTS ═══")
+            for api_info in api_endpoints:
+                endpoint = api_info.get("path", "")
+                method = api_info.get("method", "GET").upper()
+                tester.test_api(endpoint, method)
+        
+        # ─── RESPONSIVE TESTING ───
+        print("\n[MANAGER] ═══ RESPONSIVE CHECKS ═══")
+        try:
+            tester.test_responsive()
+        except Exception as e:
+            print(f"[MANAGER] ⚠️ Responsive test error: {e}")
+        
+        # ─── Collect all results and close browser ───
+        real_test_results = tester.get_results()
+        tester.close()
+        print("[MANAGER] 🌐 Browser closed.")
+        
+        # Print summary
+        summary = real_test_results.get("summary", {})
+        print(f"\n[MANAGER] ═══ TEST RESULTS SUMMARY ═══")
+        print(f"[MANAGER]   Pages: {summary.get('pages_passed', 0)}/{summary.get('total_pages_tested', 0)} passed")
+        print(f"[MANAGER]   APIs: {summary.get('api_passed', 0)}/{summary.get('total_api_tested', 0)} passed")
+        print(f"[MANAGER]   Interactions: {summary.get('interactions_passed', 0)}/{summary.get('total_interactions_tested', 0)} passed")
+        print(f"[MANAGER]   Fixes applied: {summary.get('fixes_applied', 0)}")
+        print(f"[MANAGER]   Console errors: {summary.get('console_errors', 0)}")
+        
+        # Feed to LLM for final analysis report
+        return self._finalize_test_report(real_test_results, routes, server_info)
+    
+    def _create_error_from_page_result(self, page_result: Dict[str, Any], route_path: str) -> Dict[str, Any]:
+        """
+        Convert a failed page test result into an error dict for the fixer agent.
+        
+        Uses F12-level diagnostics: console errors, error overlays, Vite shadow DOM
+        errors, DOM error text — the same info you'd see pressing F12 in the browser.
+        """
+        issues = page_result.get("issues", [])
+        console_errors = page_result.get("console_errors_on_page", [])
+        error_overlay = page_result.get("error_overlay_text", "")
+        
+        # Build descriptive message — include ALL F12-level info
+        message_parts = []
+        
+        # Console errors are the MOST useful — like looking at F12 console
+        if console_errors:
+            message_parts.append("=== BROWSER CONSOLE ERRORS (F12) ===")
+            for i, ce in enumerate(console_errors[:8], 1):
+                message_parts.append(f"  Console Error #{i}: {ce[:300]}")
+        
+        # Error overlay text (Vite/Webpack/React errors shown on page)
+        if error_overlay:
+            message_parts.append(f"=== ERROR OVERLAY ON PAGE ===\n{error_overlay[:800]}")
+        
+        # Page state
+        if page_result.get("has_blank_screen"):
+            message_parts.append(f"PAGE STATE: Page '{route_path}' shows BLANK/WHITE SCREEN — nothing rendered")
+        elif page_result.get("has_error_overlay"):
+            message_parts.append(f"PAGE STATE: Page '{route_path}' shows ERROR OVERLAY")
+        elif page_result.get("status_code") == 404:
+            message_parts.append(f"PAGE STATE: Page '{route_path}' returned 404 — route/component missing")
+        
+        # Issues from browser tester (includes F12-level diagnosis)
+        for issue in issues:
+            if issue not in "\n".join(message_parts):
+                message_parts.append(f"ISSUE: {issue[:400]}")
+        
+        message = "\n".join(message_parts) if message_parts else f"Page '{route_path}' failed to render correctly"
+        
+        # Extract file path from errors — check console errors FIRST (most accurate)
+        import re
+        error_file = ""
+        
+        # Search console errors for file paths (most reliable source)
+        all_error_text = " ".join(console_errors) + " " + error_overlay
+        
+        # Pattern: '/src/lib/utils.ts' or 'src/components/Button.tsx' 
+        file_patterns = [
+            r"module\s+['\"]([^\s'\"]+\.[jt]sx?)['\"]",  # module 'path'
+            r"(?:at |in |from )\s*['\"]?([^\s'\"()]+\.[jt]sx?)",  # at/in/from path
+            r"(/src/[^\s'\"]+\.[jt]sx?)",  # /src/path.tsx
+            r"([^\s'\"]+/components/[^\s'\"]+\.[jt]sx?)",  # components/X.tsx
+            r"([^\s'\"]+/pages/[^\s'\"]+\.[jt]sx?)",  # pages/X.tsx
+        ]
+        
+        for pattern in file_patterns:
+            match = re.search(pattern, all_error_text)
+            if match:
+                error_file = match.group(1)
+                break
+        
+        return {
+            "type": "page_error",
+            "file": error_file,
+            "line": "",
+            "message": message,
+            "context": issues + console_errors[:8],
+            "route": route_path,
+            "severity": "critical" if page_result.get("has_error_overlay") or console_errors else "high"
+        }
+    
+    def _try_direct_fix(self, page_result: Dict[str, Any], route_path: str) -> bool:
+        """
+        Try to fix common errors DIRECTLY without calling the LLM.
+        
+        When the browser detects a known error pattern (missing export, missing module,
+        missing dependency, etc.), this method applies the fix surgically.
+        
+        This is the ANTIGRAVITY pattern — the system does real work, not the LLM.
+        
+        Returns True if a fix was applied (need to retest), False if no fix was possible.
+        """
+        import re as re_mod
+        from pathlib import Path
+        
+        issues = page_result.get("issues", [])
+        console_errors = page_result.get("console_errors_on_page", [])
+        error_overlay = page_result.get("error_overlay_text", "")
+        all_error_text = " ".join(issues) + " " + " ".join(console_errors) + " " + error_overlay
+        
+        # ─── FIX 1: Missing named export ───
+        # Pattern: "does not provide an export named 'X'" or "does not export 'X'"
+        export_match = re_mod.search(
+            r"module\s+['\"]([^'\"]+)['\"]\s+does not provide an export named\s+['\"](\w+)['\"]",
+            all_error_text
+        )
+        if not export_match:
+            export_match = re_mod.search(
+                r"['\"]([^'\"]+)['\"]\s+does not (?:export|provide).*?['\"](\w+)['\"]",
+                all_error_text
+            )
+        
+        if export_match:
+            module_path = export_match.group(1)
+            export_name = export_match.group(2)
+            print(f"[DIRECT-FIX] Missing export '{export_name}' from '{module_path}'")
+            return self._fix_missing_export(module_path, export_name)
+        
+        # ─── FIX 2: Module not found ───
+        # Pattern: "Cannot find module 'X'" or "Module not found: Error: Can't resolve 'X'"
+        module_match = re_mod.search(
+            r"(?:Cannot find module|Module not found|Can't resolve)\s+['\"]([^'\"]+)['\"]",
+            all_error_text
+        )
+        if module_match:
+            module_name = module_match.group(1)
+            print(f"[DIRECT-FIX] Missing module: '{module_name}'")
+            return self._fix_missing_module(module_name)
+        
+        # ─── FIX 3: Import error — X is not defined ───
+        undef_match = re_mod.search(r"(\w+) is not defined", all_error_text)
+        if undef_match:
+            var_name = undef_match.group(1)
+            print(f"[DIRECT-FIX] Undefined variable: '{var_name}'")
+            # Only fix common known variables
+            if var_name in ('cn', 'clsx', 'twMerge'):
+                return self._fix_missing_export('/src/lib/utils.ts', var_name)
+        
+        # ─── FIX 4: Syntax error in specific file ───
+        syntax_match = re_mod.search(r"SyntaxError:.*?([^\s]+\.[jt]sx?)", all_error_text)
+        if syntax_match:
+            print(f"[DIRECT-FIX] Syntax error detected but cannot auto-fix syntax errors")
+            # Can't auto-fix arbitrary syntax, fall through to LLM
+            return False
+        
+        print(f"[DIRECT-FIX] No known pattern matched — cannot apply direct fix")
+        return False
+    
+    def _fix_missing_export(self, module_path: str, export_name: str) -> bool:
+        """
+        Fix a missing export by finding the file and adding the export.
+        
+        Handles common patterns:
+        - cn (clsx + tailwind-merge)
+        - Common React/utility exports
+        """
+        from pathlib import Path
+        import subprocess
+        
+        # Resolve the module path to an actual file
+        # module_path is like "/src/lib/utils.ts" or "@/lib/utils"
+        clean_path = module_path.lstrip('/')
+        if clean_path.startswith('@/'):
+            clean_path = 'src/' + clean_path[2:]
+        
+        # Try different base dirs
+        candidate_dirs = [
+            self.project_root / "frontend",
+            self.project_root,
+        ]
+        
+        target_file = None
+        for base in candidate_dirs:
+            candidate = base / clean_path
+            if candidate.exists():
+                target_file = candidate
+                break
+            # Try with extensions
+            for ext in ['.ts', '.tsx', '.js', '.jsx']:
+                cand_ext = base / (clean_path + ext) if not clean_path.endswith(ext) else None
+                if cand_ext and cand_ext.exists():
+                    target_file = cand_ext
+                    break
+                # Try without extension then with it
+                no_ext = clean_path.rsplit('.', 1)[0] if '.' in clean_path else clean_path
+                cand_ext2 = base / (no_ext + ext)
+                if cand_ext2.exists():
+                    target_file = cand_ext2
+                    break
+            if target_file:
+                break
+        
+        if not target_file:
+            print(f"[DIRECT-FIX] Cannot find file for '{module_path}'")
+            # Try to create the file
+            for base in candidate_dirs:
+                potential = base / clean_path
+                if potential.suffix in ('.ts', '.tsx', '.js', '.jsx'):
+                    potential.parent.mkdir(parents=True, exist_ok=True)
+                    target_file = potential
+                    target_file.write_text('', encoding='utf-8')
+                    print(f"[DIRECT-FIX] Created empty file: {target_file}")
+                    break
+            if not target_file:
+                return False
+        
+        # Read current content
+        try:
+            content = target_file.read_text(encoding='utf-8')
+        except Exception:
+            content = ""
+        
+        # ─── Handle specific known exports ───
+        
+        if export_name == 'cn':
+            # cn is the classic clsx + tailwind-merge combo
+            if 'export function cn' in content or "export const cn" in content:
+                print(f"[DIRECT-FIX] '{export_name}' already exported in {target_file}")
+                return False
+            
+            # Make sure packages are installed
+            frontend_dir = None
+            for d in [self.project_root / "frontend", self.project_root]:
+                if (d / "package.json").exists():
+                    frontend_dir = d
+                    break
+            
+            if frontend_dir:
+                try:
+                    pkg_json = (frontend_dir / "package.json").read_text(encoding='utf-8')
+                    need_install = []
+                    if '"clsx"' not in pkg_json:
+                        need_install.append('clsx')
+                    if '"tailwind-merge"' not in pkg_json:
+                        need_install.append('tailwind-merge')
+                    if need_install:
+                        print(f"[DIRECT-FIX] Installing: {' '.join(need_install)}")
+                        subprocess.run(
+                            ['npm', 'install', '--save'] + need_install,
+                            cwd=str(frontend_dir), capture_output=True, timeout=60
+                        )
+                except Exception as e:
+                    print(f"[DIRECT-FIX] Install warning: {e}")
+            
+            # Add cn function
+            cn_code = (
+                "import { type ClassValue, clsx } from 'clsx';\n"
+                "import { twMerge } from 'tailwind-merge';\n\n"
+                "export function cn(...inputs: ClassValue[]) {\n"
+                "  return twMerge(clsx(inputs));\n"
+                "}\n\n"
+            )
+            
+            # Prepend to file (before existing content)
+            new_content = cn_code + content
+            target_file.write_text(new_content, encoding='utf-8')
+            print(f"[DIRECT-FIX] ✅ Added 'cn' export to {target_file}")
+            return True
+        
+        # ─── Generic: try common fixes for missing named export ───
+        
+        # Check if file has default export but missing named export
+        # This is the #1 cause: component uses `export default` but import uses `{ X }`
+        if f'export default' in content or f'export default function' in content or f'export default class' in content:
+            # File has default export — add a named re-export
+            # e.g., "export default function Layout()" → add "export { default as Layout }"
+            # But better: just add a proper named export at the bottom
+            if f'export {{ {export_name} }}' not in content and f'export {{ default as {export_name} }}' not in content:
+                re_export_line = f'\nexport {{ default as {export_name} }};\n'
+                new_content = content + re_export_line
+                target_file.write_text(new_content, encoding='utf-8')
+                print(f"[DIRECT-FIX] ✅ Added named re-export 'export {{ default as {export_name} }}' to {target_file}")
+                return True
+        
+        # Check if there's a subdirectory with same name that has the export
+        # e.g., /components/Layout.tsx exists but import resolves here instead of /components/layout/Layout.tsx
+        parent_dir = target_file.parent
+        lower_name = export_name.lower()
+        sub_dir = parent_dir / lower_name
+        if not sub_dir.exists():
+            sub_dir = parent_dir / export_name
+        
+        if sub_dir.exists() and sub_dir.is_dir():
+            # Look for the export in subdirectory files
+            for sub_ext in ['.tsx', '.ts', '.jsx', '.js']:
+                sub_file = sub_dir / f'{export_name}{sub_ext}'
+                if sub_file.exists():
+                    try:
+                        sub_content = sub_file.read_text(encoding='utf-8')
+                        if f'export const {export_name}' in sub_content or f'export function {export_name}' in sub_content or f'export class {export_name}' in sub_content:
+                            # Rewrite the conflicting file to re-export from subdirectory
+                            re_export = f"// Re-export from subdirectory\nexport {{ {export_name} }} from './{lower_name}/{export_name}';\n"
+                            # Also re-export everything from the subdirectory's index if it exists
+                            index_file = sub_dir / 'index.ts'
+                            if not index_file.exists():
+                                index_file = sub_dir / 'index.tsx'
+                            if index_file.exists():
+                                re_export = f"// Re-export from subdirectory\nexport * from './{lower_name}';\n"
+                            target_file.write_text(re_export, encoding='utf-8')
+                            print(f"[DIRECT-FIX] ✅ Rewrote {target_file} to re-export from ./{lower_name}/")
+                            return True
+                    except Exception:
+                        pass
+            # Check index.ts/index.tsx in subdirectory
+            for idx_name in ['index.ts', 'index.tsx']:
+                idx_file = sub_dir / idx_name
+                if idx_file.exists():
+                    try:
+                        idx_content = idx_file.read_text(encoding='utf-8')
+                        if export_name in idx_content:
+                            re_export = f"// Re-export from subdirectory\nexport * from './{lower_name}';\n"
+                            target_file.write_text(re_export, encoding='utf-8')
+                            print(f"[DIRECT-FIX] ✅ Rewrote {target_file} to re-export from ./{lower_name}/")
+                            return True
+                    except Exception:
+                        pass
+        
+        print(f"[DIRECT-FIX] Cannot auto-generate export '{export_name}' — unknown type")
+        return False
+    
+    def _fix_missing_module(self, module_name: str) -> bool:
+        """Fix a missing npm module by installing it."""
+        import subprocess
+        
+        # Only install if it looks like an npm package (not a local path)
+        if module_name.startswith('.') or module_name.startswith('/') or module_name.startswith('@/'):
+            print(f"[DIRECT-FIX] '{module_name}' is a local path, cannot npm install")
+            return False
+        
+        # Find the package directory
+        frontend_dir = None
+        for d in [self.project_root / "frontend", self.project_root]:
+            if (d / "package.json").exists():
+                frontend_dir = d
+                break
+        
+        if not frontend_dir:
+            print(f"[DIRECT-FIX] Cannot find package.json")
+            return False
+        
+        # Extract just the package name (strip subpath like @scope/pkg/subpath)
+        if module_name.startswith('@'):
+            parts = module_name.split('/')
+            pkg_name = '/'.join(parts[:2])  # @scope/name
+        else:
+            pkg_name = module_name.split('/')[0]
+        
+        print(f"[DIRECT-FIX] Installing missing package: {pkg_name}")
+        try:
+            result = subprocess.run(
+                ['npm', 'install', '--save', pkg_name],
+                cwd=str(frontend_dir), capture_output=True, text=True, timeout=120
+            )
+            if result.returncode == 0:
+                print(f"[DIRECT-FIX] ✅ Installed {pkg_name}")
+                return True
+            else:
+                print(f"[DIRECT-FIX] ❌ npm install failed: {result.stderr[:200]}")
+                return False
+        except Exception as e:
+            print(f"[DIRECT-FIX] ❌ Install error: {e}")
+            return False
+    
+    def _finalize_test_report(self, real_test_results: Dict[str, Any],
+                               routes: List[Dict], server_info: Dict[str, Any]) -> str:
+        """
+        Feed real browser test results to LLM for analysis, return the report.
+        Shared by both browser and HTTP-fallback paths.
         """
         import json as json_mod
         
-        print("[MANAGER] Running interactive tester agent...")
+        # Build summary stats
+        total_pages = len(real_test_results.get("page_tests", []))
+        passed_pages = sum(1 for t in real_test_results.get("page_tests", []) if t.get("passed"))
+        total_apis = len(real_test_results.get("api_tests", []))
+        passed_apis = sum(1 for t in real_test_results.get("api_tests", []) if t.get("passed"))
+        total_interactions = len(real_test_results.get("interaction_tests", []))
+        passed_interactions = sum(1 for t in real_test_results.get("interaction_tests", []) if t.get("passed"))
         
-        # Collect the codebase info for the tester to understand what to test
+        print(f"[TESTER] Final Results: Pages {passed_pages}/{total_pages}, "
+              f"APIs {passed_apis}/{total_apis}, "
+              f"Interactions {passed_interactions}/{total_interactions}")
+        
+        # Feed to LLM for analysis
         codebase_summary = self._build_codebase_summary_for_tester()
+        real_results_str = json_mod.dumps(real_test_results, indent=2, default=str)
         
-        # Build server info string
-        server_info_str = json_mod.dumps(server_info, indent=2, default=str)
-        
-        # Collect routes/pages from the project for the tester to navigate
-        routes = self._discover_project_routes()
-        routes_str = json_mod.dumps(routes, indent=2, default=str) if routes else "No routes discovered — tester should detect from code"
-        
-        # Invoke the interactive tester agent
         test_result = self.invoke_agent(
             agent_name="interactive_tester",
             inputs={
                 "codebase": codebase_summary,
-                "server_info": server_info_str,
-                "routes": routes_str,
+                "server_info": json_mod.dumps(server_info, indent=2, default=str),
+                "routes": json_mod.dumps(routes, indent=2, default=str),
                 "project_root": str(self.project_root),
                 "project_type": server_info.get("project_type", "unknown"),
                 "frontend_url": server_info.get("frontend_url", "http://localhost:5173"),
-                "backend_url": server_info.get("backend_url", "http://localhost:3000")
+                "backend_url": server_info.get("backend_url", "http://localhost:3000"),
+                "real_test_results": real_results_str
             }
         )
         
-        # Read the interactive test report
+        # Read the report
         report = ""
         if self.artifact_manager.artifact_exists("testing/INTERACTIVE_TEST_REPORT.md"):
             report = self.artifact_manager.read_artifact("testing/INTERACTIVE_TEST_REPORT.md")
         
         if not report:
-            # Fallback: use the raw response content
             report = test_result.get('content', '')
         
+        # Fallback: generate from real data
+        if not report or len(report.strip()) < 100:
+            report = self._generate_report_from_real_results(real_test_results, routes)
+        
         return report
+    
+    def _http_fallback_testing(self, frontend_url: str, backend_url: str,
+                                frontend_running: bool, backend_running: bool,
+                                routes: List[Dict], api_endpoints: List[Dict],
+                                server_info: Dict[str, Any]) -> Dict[str, Any]:
+        """Fallback HTTP-only testing when Playwright is not available."""
+        real_test_results = {
+            "frontend_url": frontend_url,
+            "backend_url": backend_url,
+            "frontend_running": frontend_running,
+            "backend_running": backend_running,
+            "page_tests": [],
+            "api_tests": [],
+            "interaction_tests": [],
+            "server_health": {},
+            "console_errors": [],
+            "network_failures": [],
+            "screenshots": [],
+            "errors": [],
+            "summary": {}
+        }
+        
+        # Health checks
+        if frontend_running:
+            health = self._http_health_check(frontend_url, "Frontend")
+            real_test_results["server_health"]["frontend"] = health
+        else:
+            real_test_results["server_health"]["frontend"] = {"status": "NOT RUNNING", "error": "Frontend server not started"}
+            real_test_results["errors"].append("Frontend server is not running")
+        
+        if backend_running:
+            health = self._http_health_check(backend_url, "Backend")
+            real_test_results["server_health"]["backend"] = health
+        else:
+            real_test_results["server_health"]["backend"] = {"status": "NOT RUNNING", "error": "Backend server not started"}
+            if server_info.get("project_type") in ["full-stack", "backend-only"]:
+                real_test_results["errors"].append("Backend server is not running")
+        
+        # Test frontend routes
+        has_root = any(r.get("path") == "/" for r in routes)
+        if not has_root:
+            routes.insert(0, {"path": "/", "source": "root"})
+        
+        if frontend_running:
+            for route_info in routes:
+                route_path = route_info.get("path", "/")
+                if route_info.get("type") == "api":
+                    continue
+                url = f"{frontend_url}{route_path}"
+                result = self._http_test_page(url, route_path)
+                real_test_results["page_tests"].append(result)
+                status = "✅" if result["passed"] else "❌"
+                print(f"[TESTER]   {status} {route_path} → {result['status_code']} ({result['content_length']} bytes)")
+        
+        # Test API endpoints
+        if backend_running:
+            for api_info in api_endpoints:
+                endpoint = api_info.get("path", "")
+                method = api_info.get("method", "GET").upper()
+                url = f"{backend_url}{endpoint}"
+                result = self._http_test_api_endpoint(url, endpoint, method)
+                real_test_results["api_tests"].append(result)
+                status = "✅" if result["passed"] else "❌"
+                print(f"[TESTER]   {status} {method} {endpoint} → {result['status_code']}")
+        
+        return real_test_results
+    
+    def _http_health_check(self, url: str, name: str) -> Dict[str, Any]:
+        """Make a real HTTP request to check if a server is responding."""
+        import urllib.request
+        import urllib.error
+        
+        result = {"url": url, "name": name, "status": "UNKNOWN", "status_code": 0, "response_time_ms": 0}
+        
+        try:
+            import time
+            start = time.time()
+            req = urllib.request.Request(url, method='GET')
+            req.add_header('User-Agent', 'MummyTester/1.0')
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                result["status_code"] = resp.status
+                result["response_time_ms"] = round((time.time() - start) * 1000)
+                result["status"] = "HEALTHY" if resp.status < 400 else "ERROR"
+                print(f"[TESTER] ✅ {name} server health check: {resp.status} ({result['response_time_ms']}ms)")
+        except urllib.error.HTTPError as e:
+            result["status_code"] = e.code
+            result["status"] = "ERROR"
+            result["error"] = str(e)
+            print(f"[TESTER] ⚠️ {name} server returned HTTP {e.code}")
+        except urllib.error.URLError as e:
+            result["status"] = "UNREACHABLE"
+            result["error"] = str(e.reason)
+            print(f"[TESTER] ❌ {name} server unreachable: {e.reason}")
+        except Exception as e:
+            result["status"] = "ERROR"
+            result["error"] = str(e)
+            print(f"[TESTER] ❌ {name} server error: {e}")
+        
+        return result
+    
+    def _http_test_page(self, url: str, route_path: str) -> Dict[str, Any]:
+        """Test a frontend page by actually fetching it and analyzing the response."""
+        import urllib.request
+        import urllib.error
+        
+        result = {
+            "route": route_path,
+            "url": url,
+            "passed": False,
+            "status_code": 0,
+            "content_length": 0,
+            "has_html": False,
+            "has_root_div": False,
+            "has_js_bundle": False,
+            "is_blank": True,
+            "has_error_text": False,
+            "error_details": None,
+            "issues": []
+        }
+        
+        try:
+            req = urllib.request.Request(url, method='GET')
+            req.add_header('User-Agent', 'MummyTester/1.0')
+            req.add_header('Accept', 'text/html,application/xhtml+xml,*/*')
+            
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                result["status_code"] = resp.status
+                body = resp.read().decode('utf-8', errors='replace')
+                result["content_length"] = len(body)
+                
+                # SPA check: even 200 may serve index.html for all routes (normal for React)
+                result["has_html"] = '<html' in body.lower() or '<!doctype' in body.lower()
+                result["has_root_div"] = 'id="root"' in body or 'id="app"' in body or 'id="__next"' in body
+                result["has_js_bundle"] = '.js"' in body or ".js'" in body or 'script' in body.lower()
+                result["is_blank"] = len(body.strip()) < 50
+                
+                # Check for error indicators in the HTML
+                error_indicators = ['error', 'cannot find', 'failed to', 'module not found', 
+                                   'syntax error', 'unexpected token', 'internal server error',
+                                   'not found', '500', 'crash']
+                body_lower = body.lower()
+                found_errors = [ind for ind in error_indicators if ind in body_lower and ind not in ['not found'] or (ind == 'not found' and '<title' in body_lower and ind in body_lower.split('<title')[1].split('</title')[0] if '</title' in body_lower else False)]
+                
+                # Filter false positives — "not found" in body text is normal, only flag in title  
+                if result["is_blank"]:
+                    result["issues"].append("Page appears blank (< 50 bytes)")
+                elif not result["has_root_div"] and not result["has_html"]:
+                    result["issues"].append("Response is not HTML — may be raw JSON or error")
+                
+                # Success criteria: 2xx status, has HTML content, not blank
+                result["passed"] = (
+                    200 <= resp.status < 400 and 
+                    not result["is_blank"] and 
+                    (result["has_html"] or result["has_root_div"])
+                )
+                
+        except urllib.error.HTTPError as e:
+            result["status_code"] = e.code
+            result["error_details"] = f"HTTP {e.code}: {e.reason}"
+            result["issues"].append(f"HTTP {e.code} error")
+            # 404 for a specific route in an SPA is still ok — SPA serves all from /
+            if e.code == 404:
+                result["issues"].append("Route returned 404 — may need server-side routing config or page is missing")
+        except urllib.error.URLError as e:
+            result["error_details"] = f"Connection error: {e.reason}"
+            result["issues"].append(f"Cannot connect: {e.reason}")
+        except Exception as e:
+            result["error_details"] = str(e)
+            result["issues"].append(f"Test error: {e}")
+        
+        return result
+    
+    def _http_test_api_endpoint(self, url: str, endpoint: str, method: str = "GET") -> Dict[str, Any]:
+        """Test an API endpoint by actually calling it."""
+        import urllib.request
+        import urllib.error
+        import json as json_mod
+        
+        result = {
+            "endpoint": endpoint,
+            "method": method,
+            "url": url,
+            "passed": False,
+            "status_code": 0,
+            "response_type": "unknown",
+            "response_body_preview": "",
+            "is_json": False,
+            "issues": []
+        }
+        
+        try:
+            req = urllib.request.Request(url, method=method)
+            req.add_header('User-Agent', 'MummyTester/1.0')
+            req.add_header('Accept', 'application/json')
+            req.add_header('Content-Type', 'application/json')
+            
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                result["status_code"] = resp.status
+                content_type = resp.headers.get('Content-Type', '')
+                body = resp.read().decode('utf-8', errors='replace')
+                result["response_body_preview"] = body[:500]
+                result["response_type"] = content_type
+                
+                # Check if JSON response
+                if 'json' in content_type or body.strip().startswith('{') or body.strip().startswith('['):
+                    result["is_json"] = True
+                    try:
+                        json_mod.loads(body)
+                    except json_mod.JSONDecodeError:
+                        result["issues"].append("Response claims JSON but is invalid JSON")
+                
+                # Success: 2xx/3xx status
+                result["passed"] = 200 <= resp.status < 400
+                        
+        except urllib.error.HTTPError as e:
+            result["status_code"] = e.code
+            try:
+                err_body = e.read().decode('utf-8', errors='replace')[:300]
+                result["response_body_preview"] = err_body
+            except:
+                pass
+            # 401/403 for auth-protected endpoints is expected, not a failure
+            if e.code in [401, 403]:
+                result["passed"] = True
+                result["issues"].append(f"Auth required (HTTP {e.code}) — expected for protected endpoint")
+            elif e.code == 404:
+                result["issues"].append(f"Endpoint not found (404)")
+            else:
+                result["issues"].append(f"HTTP {e.code} error")
+        except urllib.error.URLError as e:
+            result["issues"].append(f"Cannot connect: {e.reason}")
+        except Exception as e:
+            result["issues"].append(f"Test error: {e}")
+        
+        return result
+    
+    def _discover_api_endpoints(self) -> List[Dict[str, str]]:
+        """Discover API endpoints from backend code — controllers, routes, decorators."""
+        import re
+        
+        endpoints = []
+        backend_path = self.project_root / "backend" / "src"
+        if not backend_path.exists():
+            backend_path = self.project_root / "backend"
+        if not backend_path.exists():
+            backend_path = self.project_root / "src"
+        if not backend_path.exists():
+            return endpoints
+        
+        # Scan for NestJS/Express route decorators and definitions
+        for ts_file in backend_path.rglob('*.ts'):
+            try:
+                content = ts_file.read_text(encoding='utf-8')
+                
+                # NestJS decorators: @Get('/path'), @Post('/path'), @Controller('prefix')
+                controller_prefix = ""
+                ctrl_match = re.search(r"@Controller\(['\"]([^'\"]*)['\"]", content)
+                if ctrl_match:
+                    controller_prefix = ctrl_match.group(1)
+                    if not controller_prefix.startswith('/'):
+                        controller_prefix = '/' + controller_prefix
+                
+                # HTTP method decorators
+                for method_match in re.finditer(r"@(Get|Post|Put|Delete|Patch)\(\s*['\"]?([^'\")\s]*)['\"]?\s*\)", content):
+                    method = method_match.group(1).upper()
+                    path = method_match.group(2)
+                    full_path = f"/api{controller_prefix}"
+                    if path:
+                        full_path += f"/{path.lstrip('/')}"
+                    endpoints.append({"path": full_path, "method": method, "source": str(ts_file.name)})
+                
+                # Express-style: router.get('/path', ...) or app.get('/path', ...)
+                for expr_match in re.finditer(r"(?:router|app)\.(get|post|put|delete|patch)\(\s*['\"]([^'\"]+)['\"]", content):
+                    method = expr_match.group(1).upper()
+                    path = expr_match.group(2)
+                    endpoints.append({"path": path, "method": method, "source": str(ts_file.name)})
+                    
+            except Exception:
+                continue
+        
+        # Deduplicate
+        seen = set()
+        unique = []
+        for ep in endpoints:
+            key = f"{ep['method']}:{ep['path']}"
+            if key not in seen:
+                seen.add(key)
+                unique.append(ep)
+        
+        return unique
+    
+    def _generate_report_from_real_results(self, results: Dict[str, Any], routes: List[Dict]) -> str:
+        """Generate a structured test report from real test data (fallback if LLM fails)."""
+        lines = ["# Interactive Test Report (Auto-Generated from Real Tests)\n"]
+        lines.append(f"## Server Status")
+        lines.append(f"- Frontend: {results['server_health'].get('frontend', {}).get('status', 'UNKNOWN')}")
+        lines.append(f"- Backend: {results['server_health'].get('backend', {}).get('status', 'UNKNOWN')}\n")
+        
+        # Page tests
+        total_pages = len(results.get("page_tests", []))
+        passed_pages = sum(1 for t in results.get("page_tests", []) if t.get("passed"))
+        lines.append(f"## Page Test Results ({passed_pages}/{total_pages} passed)\n")
+        lines.append("| Route | Status | Size | Passed | Issues |")
+        lines.append("|-------|--------|------|--------|--------|")
+        
+        critical_issues = []
+        bugs = []
+        missing = []
+        
+        for test in results.get("page_tests", []):
+            issues_str = "; ".join(test.get("issues", [])) if test.get("issues") else "None"
+            status = "✅" if test.get("passed") else "❌"
+            content = test.get("content_length", test.get("visible_text_length", 0))
+            lines.append(f"| {test.get('route', '?')} | {test.get('status_code', 0)} | {content}B | {status} | {issues_str} |")
+            
+            if not test.get("passed"):
+                if test.get("status_code", 0) == 0:
+                    critical_issues.append(f"🔴 CRITICAL: Route {test.get('route')} — server unreachable: {test.get('error_details', test.get('issues', ['unknown']))}")
+                elif test.get("is_blank") or test.get("has_blank_screen"):
+                    missing.append(f"🟡 MISSING: Route {test.get('route')} — page is blank/empty")
+                elif test.get("has_error_overlay"):
+                    critical_issues.append(f"🔴 CRITICAL: Route {test.get('route')} — error overlay: {'; '.join(test.get('issues', []))}")
+                elif test.get("status_code") == 404:
+                    missing.append(f"🟡 MISSING: Route {test.get('route')} — returned 404")
+                else:
+                    bugs.append(f"🟠 BUG: Route {test.get('route')} — {'; '.join(test.get('issues', []))}")
+        
+        # Interaction tests
+        interactions = results.get("interaction_tests", [])
+        if interactions:
+            total_int = len(interactions)
+            passed_int = sum(1 for t in interactions if t.get("passed"))
+            lines.append(f"\n## Interaction Test Results ({passed_int}/{total_int} passed)\n")
+            lines.append("| Type | Element | Passed | Issues |")
+            lines.append("|------|---------|--------|--------|")
+            for test in interactions:
+                status = "✅" if test.get("passed") else "❌"
+                issues_str = "; ".join(test.get("issues", [])) if test.get("issues") else "None"
+                lines.append(f"| {test.get('type', '?')} | {test.get('element', '?')[:50]} | {status} | {issues_str} |")
+                if not test.get("passed") and test.get("issues"):
+                    bugs.append(f"🟠 BUG: {test.get('element', '?')} — {'; '.join(test.get('issues', []))}")
+        
+        # API tests
+        total_apis = len(results.get("api_tests", []))
+        passed_apis = sum(1 for t in results.get("api_tests", []) if t.get("passed"))
+        if total_apis > 0:
+            lines.append(f"\n## API Test Results ({passed_apis}/{total_apis} passed)\n")
+            lines.append("| Endpoint | Method | Status | JSON | Passed | Issues |")
+            lines.append("|----------|--------|--------|------|--------|--------|")
+            for test in results.get("api_tests", []):
+                issues_str = "; ".join(test.get("issues", [])) if test.get("issues") else "None"
+                status = "✅" if test.get("passed") else "❌"
+                json_ok = "✅" if test.get("is_json") else "❌"
+                lines.append(f"| {test.get('endpoint', '?')} | {test.get('method', '?')} | {test.get('status_code', 0)} | {json_ok} | {status} | {issues_str} |")
+                
+                if not test.get("passed"):
+                    if test.get("status_code") == 404:
+                        missing.append(f"🟡 MISSING: API {test.get('method')} {test.get('endpoint')} — returned 404")
+                    elif test.get("status_code", 0) == 0:
+                        critical_issues.append(f"🔴 CRITICAL: API {test.get('endpoint')} — unreachable")
+                    else:
+                        bugs.append(f"🟠 BUG: API {test.get('method')} {test.get('endpoint')} — HTTP {test.get('status_code')}")
+        
+        # Console errors
+        console_errors = results.get("console_errors", [])
+        if console_errors:
+            lines.append(f"\n## Console Errors ({len(console_errors)} captured)\n")
+            for i, err in enumerate(console_errors[:20]):
+                lines.append(f"{i+1}. [{err.get('type', 'error')}] {err.get('text', '?')[:200]}")
+                lines.append(f"   Page: {err.get('url', '?')}")
+        
+        # Network failures
+        net_failures = results.get("network_failures", [])
+        if net_failures:
+            lines.append(f"\n## Network Failures ({len(net_failures)} captured)\n")
+            for i, fail in enumerate(net_failures[:20]):
+                lines.append(f"{i+1}. {fail.get('method', '?')} {fail.get('url', '?')[:100]} — {fail.get('failure', '?')}")
+        
+        # Screenshots
+        screenshots = results.get("screenshots", [])
+        if screenshots:
+            lines.append(f"\n## Screenshots ({len(screenshots)} captured)\n")
+            for ss in screenshots:
+                lines.append(f"- {ss.get('route', '?')}: {ss.get('path', '?')}")
+        
+        # Completion calc
+        total_items = max(total_pages + total_apis, 1)
+        passed_items = passed_pages + passed_apis
+        completion = round((passed_items / total_items) * 100, 1)
+        
+        lines.append(f"\n## Completion Tracking")
+        lines.append(f"- **Pages**: {passed_pages}/{total_pages} ({round(passed_pages/max(total_pages,1)*100)}%)")
+        if total_apis > 0:
+            lines.append(f"- **API Endpoints**: {passed_apis}/{total_apis} ({round(passed_apis/max(total_apis,1)*100)}%)")
+        lines.append(f"- **OVERALL COMPLETION**: {completion}%\n")
+        
+        # Issue sections
+        if critical_issues:
+            lines.append("## 🔴 CRITICAL Issues\n")
+            for issue in critical_issues:
+                lines.append(f"- {issue}")
+        
+        if missing:
+            lines.append("\n## 🟡 MISSING Pages/Components\n")
+            for item in missing:
+                lines.append(f"- {item}")
+        
+        if bugs:
+            lines.append("\n## 🟠 BUGS\n")
+            for bug in bugs:
+                lines.append(f"- {bug}")
+        
+        if not critical_issues and not missing and not bugs:
+            lines.append("\n## ✅ All Tests Passed!\n")
+        
+        verdict = "PASS — 100% COMPLETE" if completion >= 100 else f"FAIL — {completion}% COMPLETE"
+        lines.append(f"\n## Verdict")
+        lines.append(f"- **Status**: {verdict}")
+        lines.append(f"- **Requires Another Test Iteration**: {'NO' if completion >= 100 else 'YES'}")
+        
+        return "\n".join(lines)
     
     def _build_codebase_summary_for_tester(self) -> str:
         """Build a summary of the codebase for the interactive tester to understand what to test."""
@@ -8332,7 +9469,20 @@ List any issues found and provide recommendations.
         # The test agent captures all errors and the fixer fixes them
         
         plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
-        test_report = self.artifact_manager.read_artifact("testing/TEST_REPORT.md")
+        
+        # Read test report — gracefully handle if it doesn't exist
+        test_report = ""
+        if self.artifact_manager.artifact_exists("testing/TEST_REPORT.md"):
+            test_report = self.artifact_manager.read_artifact("testing/TEST_REPORT.md")
+        elif self.artifact_manager.artifact_exists("testing/INTERACTIVE_TEST_REPORT.md"):
+            test_report = self.artifact_manager.read_artifact("testing/INTERACTIVE_TEST_REPORT.md")
+        elif self.artifact_manager.artifact_exists("testing/TESTING_INCOMPLETE.md"):
+            test_report = self.artifact_manager.read_artifact("testing/TESTING_INCOMPLETE.md")
+        elif self.artifact_manager.artifact_exists("testing/TESTING_COMPLETE.md"):
+            test_report = self.artifact_manager.read_artifact("testing/TESTING_COMPLETE.md")
+        
+        if not test_report:
+            test_report = "# Test Report\n\nNo test report was generated. Verification should proceed based on code review."
         
         # Check for runtime errors from test agent
         runtime_errors = None
@@ -8873,8 +10023,13 @@ List any issues found and provide recommendations.
 
         print(f"[MANAGER] {agent_name} agent completed. Tokens: {response.get('usage', {})}")
         
-        # Debug: Log response content length and preview
+        # Strip <think>...</think> reasoning blocks from the response content
         content = response.get('content', '')
+        import re as _re_invoke
+        content = _re_invoke.sub(r'<think>[\s\S]*?</think>\s*', '', content)
+        response['content'] = content
+        
+        # Debug: Log response content length and preview
         print(f"[MANAGER] Response content length: {len(content)} characters")
         if content:
             print(f"[MANAGER] Response preview (first 500 chars): {content[:500]}")
@@ -8938,6 +10093,9 @@ List any issues found and provide recommendations.
     def _save_agent_artifact(self, agent_name: str, content: str):
         """Save agent response as artifacts and materialize code files"""
         import re
+        
+        # Strip <think>...</think> reasoning blocks from models like minimax
+        content = re.sub(r'<think>[\s\S]*?</think>\s*', '', content)
         
         print(f"[MANAGER] _save_agent_artifact called for {agent_name}")
         print(f"[MANAGER] Content length: {len(content)} characters")
@@ -9090,6 +10248,7 @@ List any issues found and provide recommendations.
             'frontend_coding': 'coding/FRONTEND_RESPONSE.md',
             'code_validator': 'validation/CODE_VALIDATION_REPORT.md',
             'testing': 'testing/TEST_REPORT.md',
+            'interactive_tester': 'testing/INTERACTIVE_TEST_REPORT.md',
             'bug_analysis': 'debugging/BUG_ANALYSIS.md',
             'fix_planner': 'debugging/FIX_PLAN.md',
             'fixer': 'debugging/FIX_REPORT.md',
@@ -10997,7 +12156,9 @@ export default {comp_name};
                 self._continue_workflow_from("FRONTEND_CODING")
             elif resume_phase == "FRONTEND_CODING":
                 self._execute_frontend_coding()
-                self._continue_workflow_from("TESTING")
+                self._continue_workflow_from("CODE_VALIDATION")
+            elif resume_phase == "CODE_VALIDATION":
+                self._continue_workflow_from("CODE_VALIDATION")
             elif resume_phase == "TESTING":
                 self._execute_testing_loop()
                 self._continue_workflow_from("VERIFICATION")
