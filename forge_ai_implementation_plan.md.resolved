@@ -1,0 +1,493 @@
+# MUMMY → Forge AI: Strategic Implementation Plan
+
+> **Vision**: Transform MUMMY from an AI code generator into a production-grade AI software factory that competes with development agencies, not just coding assistants.
+
+---
+
+## 🎯 Core Philosophy
+
+**Competitors optimize for**: Speed, flashy demos, pretty UI  
+**Forge AI optimizes for**: Correctness, determinism, architecture discipline
+
+---
+
+## 📋 12 Strategic Goals → Implementation Roadmap
+
+### 1️⃣ Deterministic & Reproducible Builds
+
+**Current State**: ❌ Non-deterministic outputs  
+**Target State**: ✅ Same input → Same output every time
+
+#### Implementation
+
+**File**: `mummy/core/determinism.py` (NEW)
+
+```python
+class BuildHasher:
+    """Generate deterministic hashes for build reproducibility"""
+    
+    def hash_build_spec(self, prompt: str, architecture: dict, design: dict) -> str:
+        """Create SHA-256 hash of build specification"""
+        
+    def verify_reproducibility(self, build_id: str, output_files: list) -> bool:
+        """Verify build can be reproduced from spec"""
+```
+
+**File**: [mummy/artifact_manager.py](file:///c:/Users/Sahil/Documents/brain/mummy/artifact_manager.py) (MODIFY)
+
+```python
+def save_build_manifest(self, build_hash: str, spec: dict, outputs: list):
+    """Save build manifest for reproducibility tracking"""
+    manifest = {
+        "build_hash": build_hash,
+        "timestamp": datetime.utcnow().isoformat(),
+        "spec": spec,
+        "outputs": outputs,
+        "model_versions": self._get_model_versions(),
+        "reproducible": True
+    }
+```
+
+**Validation**: Every build must produce a `BUILD_MANIFEST.json` with:
+- Spec hash
+- Input parameters
+- Model versions used
+- Output file checksums
+- Reproducibility status
+
+---
+
+### 2️⃣ Model-Agnostic Architecture
+
+**Current State**: ⚠️ Partially model-agnostic (hardcoded models in config)  
+**Target State**: ✅ Fully swappable providers with automatic fallback
+
+#### Implementation
+
+**File**: `mummy/core/model_router.py` (NEW)
+
+```python
+class ModelRouter:
+    """Intelligent model routing with health monitoring"""
+    
+    def __init__(self):
+        self.provider_health = {}
+        self.fallback_chains = {
+            "frontend_coding": ["nvidia", "openrouter", "anthropic"],
+            "backend_coding": ["nvidia", "openrouter", "anthropic"],
+            # ... other agents
+        }
+    
+    def get_best_provider(self, agent_name: str, task_complexity: int) -> str:
+        """Select best available provider based on health and task"""
+        
+    def mark_provider_unhealthy(self, provider: str, error: str):
+        """Circuit breaker pattern - disable failing providers"""
+```
+
+**File**: [mummy/config.yaml](file:///c:/Users/Sahil/Documents/brain/mummy/config.yaml) (MODIFY)
+
+```yaml
+agents:
+  frontend_coding:
+    primary_provider: "nvidia"
+    fallback_chain: ["openrouter", "anthropic", "modal"]
+    model_preferences:
+      nvidia: "qwen/qwen3-coder-480b-a35b-instruct"
+      openrouter: "openrouter/aurora-alpha"
+      anthropic: "claude-sonnet-4"
+```
+
+---
+
+### 3️⃣ Full Software Lifecycle Autonomy
+
+**Current State**: ✅ Good foundation (planning → verification)  
+**Target State**: ✅ Enhanced with deeper analysis and deployment
+
+#### Implementation
+
+**NEW PHASES**:
+
+1. **Requirement Breakdown** (before planning)
+   - Parse user intent
+   - Extract functional requirements
+   - Identify technical constraints
+   - Generate acceptance criteria
+
+2. **Competitive Analysis** (during design research)
+   - Analyze similar products
+   - Extract best practices
+   - Identify anti-patterns
+
+3. **Deployment Configuration** (after verification)
+   - Generate Dockerfile
+   - Create docker-compose.yml
+   - Generate CI/CD configs
+   - Create deployment documentation
+
+**File**: `mummy/agents/requirement_analyzer_prompt.txt` (NEW)
+
+**File**: `mummy/agents/deployment_generator_prompt.txt` (NEW)
+
+---
+
+### 4️⃣ Mandatory Testing & Bug-Fix Loop
+
+**Current State**: ⚠️ Testing exists but not enforced  
+**Target State**: ✅ Cannot complete without passing tests
+
+#### Implementation
+
+**File**: [mummy/workflow_manager.py](file:///c:/Users/Sahil/Documents/brain/mummy/workflow_manager.py) (MODIFY)
+
+```python
+def _execute_testing_loop(self):
+    """NEVER exit until tests pass - no max iterations"""
+    
+    max_consecutive_failures = 10  # Prevent infinite loops on same error
+    failure_history = []
+    
+    while True:
+        test_result = self._run_tests()
+        
+        if test_result.passed:
+            print("[SUCCESS] All tests passed!")
+            return
+        
+        # Check for repeated failures (stuck in loop)
+        if self._is_stuck_in_loop(failure_history, test_result):
+            self._escalate_to_human(test_result)
+            return
+        
+        failure_history.append(test_result)
+        self._fix_bugs(test_result)
+```
+
+**File**: `mummy/core/test_enforcer.py` (NEW)
+
+```python
+class TestEnforcer:
+    """Enforce test requirements before build completion"""
+    
+    def validate_test_coverage(self, codebase: Path) -> TestCoverageReport:
+        """Ensure minimum test coverage (80%)"""
+        
+    def validate_critical_paths(self, tests: list) -> bool:
+        """Ensure all critical user paths are tested"""
+```
+
+---
+
+### 5️⃣ Architecture Discipline
+
+**Current State**: ✅ Architecture freeze exists  
+**Target State**: ✅ Enhanced with drift detection and justification requirements
+
+#### Implementation
+
+**File**: `mummy/core/architecture_enforcer.py` (NEW)
+
+```python
+class ArchitectureEnforcer:
+    """Detect and prevent architecture drift"""
+    
+    def detect_drift(self, frozen_arch: dict, current_code: Path) -> list[Drift]:
+        """Analyze codebase for architecture violations"""
+        
+    def require_justification(self, drift: Drift) -> bool:
+        """Force agent to justify any deviation"""
+        
+    def auto_reject_unjustified_changes(self, changes: list) -> list:
+        """Reject changes without proper justification"""
+```
+
+**Enhancement**: Add to all coding agents:
+
+```
+⚠️ ARCHITECTURE FREEZE ACTIVE
+
+You MUST NOT:
+- Change tech stack
+- Add unauthorized dependencies
+- Modify folder structure
+- Change API contracts
+
+If you MUST deviate:
+1. Document reason in ## Architecture Deviation section
+2. Explain why deviation is necessary
+3. Propose alternative that maintains freeze
+```
+
+---
+
+### 6️⃣ External Memory & Continuity
+
+**Current State**: ❌ No memory across builds  
+**Target State**: ✅ Persistent memory with failure learning
+
+#### Implementation
+
+**File**: `mummy/core/memory_system.py` (NEW)
+
+```python
+class ProjectMemory:
+    """Persistent memory across build sessions"""
+    
+    def __init__(self, project_id: str):
+        self.memory_path = Path(f".mummy/memory/{project_id}")
+        self.design_decisions = []
+        self.failed_attempts = []
+        self.learned_patterns = []
+    
+    def record_design_decision(self, decision: DesignDecision):
+        """Track why certain choices were made"""
+        
+    def record_failure(self, attempt: FailedAttempt):
+        """Learn from mistakes"""
+        
+    def get_relevant_context(self, current_task: str) -> Context:
+        """Retrieve relevant past decisions and failures"""
+```
+
+**Storage Structure**:
+```
+.mummy/memory/{project_id}/
+├── design_decisions.json
+├── failed_attempts.json
+├── learned_patterns.json
+└── build_history.json
+```
+
+---
+
+### 7️⃣ Confidence-Scored Outputs
+
+**Current State**: ❌ No confidence metrics  
+**Target State**: ✅ Every build has measurable confidence score
+
+#### Implementation
+
+**File**: `mummy/core/confidence_scorer.py` (NEW)
+
+```python
+class ConfidenceScorer:
+    """Calculate build confidence metrics"""
+    
+    def calculate_architecture_confidence(self, arch: dict, code: Path) -> float:
+        """Score: 0-100 based on architecture compliance"""
+        
+    def calculate_test_confidence(self, tests: list, coverage: float) -> float:
+        """Score: 0-100 based on test quality and coverage"""
+        
+    def calculate_overall_confidence(self, metrics: dict) -> ConfidenceReport:
+        """Aggregate confidence score with breakdown"""
+```
+
+**Output**: `CONFIDENCE_REPORT.json`
+
+```json
+{
+  "overall_confidence": 87.5,
+  "breakdown": {
+    "architecture_compliance": 95.0,
+    "test_coverage": 82.0,
+    "code_quality": 88.0,
+    "design_adherence": 85.0
+  },
+  "risks": [
+    "Test coverage below 85% target",
+    "3 minor architecture deviations detected"
+  ],
+  "recommendation": "SHIP - Minor improvements recommended"
+}
+```
+
+---
+
+### 8️⃣ Failure Memory
+
+**Current State**: ❌ Repeats same mistakes  
+**Target State**: ✅ Learns within project scope
+
+#### Implementation
+
+**File**: `mummy/core/failure_detector.py` (NEW)
+
+```python
+class FailureDetector:
+    """Detect repeated failure patterns"""
+    
+    def detect_pattern_failure(self, history: list[Attempt]) -> Pattern:
+        """Identify if same pattern fails repeatedly"""
+        
+    def suggest_alternative(self, failed_pattern: Pattern) -> Alternative:
+        """Propose different approach after 3 failures"""
+        
+    def update_agent_context(self, agent_name: str, failures: list):
+        """Inject failure memory into agent prompt"""
+```
+
+**Integration**: Before each agent call, inject:
+
+```
+⚠️ FAILURE MEMORY
+
+The following approaches have failed in this project:
+1. Using CSS Grid for menu layout (3 failures - responsiveness issues)
+   → Suggested alternative: Use Flexbox instead
+2. Fetch API for form submission (2 failures - CORS errors)
+   → Suggested alternative: Use mailto: or static success message
+```
+
+---
+
+### 9️⃣ Production-Ready by Default
+
+**Current State**: ⚠️ Generates working code but not production-ready  
+**Target State**: ✅ Every output is deployment-ready
+
+#### Implementation
+
+**File**: `mummy/core/production_enforcer.py` (NEW)
+
+```python
+class ProductionEnforcer:
+    """Enforce production standards"""
+    
+    def validate_folder_structure(self, project: Path) -> bool:
+        """Ensure standard folder organization"""
+        
+    def detect_hardcoded_secrets(self, code: Path) -> list[Secret]:
+        """Find and flag hardcoded credentials"""
+        
+    def validate_env_variables(self, code: Path) -> bool:
+        """Ensure proper environment variable usage"""
+        
+    def run_linting(self, code: Path) -> LintReport:
+        """Run ESLint, Prettier, etc."""
+```
+
+**Standards Enforced**:
+- ✅ Environment variables for all configs
+- ✅ No hardcoded secrets
+- ✅ Proper .gitignore
+- ✅ README.md with setup instructions
+- ✅ Linting passes (ESLint, Prettier)
+- ✅ Security best practices
+
+---
+
+### 🔟 Validation Gates
+
+**Current State**: ⚠️ Some validation exists  
+**Target State**: ✅ Strict gates at every phase
+
+#### Implementation
+
+**File**: `mummy/core/validation_gates.py` (NEW)
+
+```python
+class ValidationGate:
+    """Strict validation at each phase boundary"""
+    
+    def validate_planning(self, plan: str) -> ValidationResult:
+        """Must have: requirements, scope, tech stack"""
+        
+    def validate_architecture(self, arch: str) -> ValidationResult:
+        """Must have: folder structure, API contracts, data models"""
+        
+    def validate_design(self, design: str) -> ValidationResult:
+        """Must have: color palette, typography, component tree"""
+        
+    def validate_code(self, code: Path) -> ValidationResult:
+        """Must have: all files, no syntax errors, passes linting"""
+        
+    def validate_tests(self, tests: Path) -> ValidationResult:
+        """Must have: >80% coverage, all critical paths tested"""
+```
+
+**Enforcement**: Cannot proceed to next phase until gate passes.
+
+---
+
+## 🚀 Quick Wins (Implement First)
+
+### Week 1: Foundation
+1. ✅ **Build Manifest System** - Track every build with hash
+2. ✅ **Enhanced Fallback Logic** - Already started, complete it
+3. ✅ **Confidence Scoring** - Add basic metrics
+
+### Week 2: Quality
+4. ✅ **Production Enforcer** - Detect secrets, enforce standards
+5. ✅ **Test Coverage Tracking** - Measure and enforce 80%
+6. ✅ **Validation Gates** - Strict phase boundaries
+
+### Week 3: Intelligence
+7. ✅ **Failure Memory** - Learn from mistakes
+8. ✅ **Architecture Drift Detection** - Prevent silent changes
+9. ✅ **External Memory System** - Persist across sessions
+
+---
+
+## 📊 Success Metrics
+
+### Short-Term (3 months)
+- ✅ 100% reproducible builds
+- ✅ 0 manual fixes for frontend-only projects
+- ✅ 80%+ test coverage on all outputs
+- ✅ 90%+ architecture compliance score
+- ✅ <5% provider downtime impact
+
+### Long-Term (12 months)
+- ✅ Full-stack projects with 0 manual fixes
+- ✅ 95%+ confidence scores
+- ✅ Deployment-ready outputs (Docker, CI/CD)
+- ✅ Known as "AI that builds real software"
+
+---
+
+## 🎯 Competitive Positioning
+
+| Feature | Replit | Cursor | Lovable | **Forge AI** |
+|---------|--------|--------|---------|--------------|
+| **Speed** | ⚡⚡⚡ | ⚡⚡⚡ | ⚡⚡⚡ | ⚡⚡ |
+| **Correctness** | ⚡ | ⚡⚡ | ⚡ | ⚡⚡⚡ |
+| **Reproducibility** | ❌ | ❌ | ❌ | ✅ |
+| **Architecture Freeze** | ❌ | ❌ | ❌ | ✅ |
+| **Mandatory Testing** | ❌ | ❌ | ❌ | ✅ |
+| **Confidence Scores** | ❌ | ❌ | ❌ | ✅ |
+| **Production-Ready** | ⚠️ | ⚠️ | ⚠️ | ✅ |
+| **Full Lifecycle** | ❌ | ❌ | ⚠️ | ✅ |
+
+**Tagline**: *"The AI that builds real software — not prototypes."*
+
+---
+
+## 🛠 Implementation Priority
+
+### Phase 1 (Weeks 1-4): **Foundation**
+Focus: Determinism, validation, confidence
+
+### Phase 2 (Weeks 5-8): **Intelligence**  
+Focus: Memory, learning, adaptation
+
+### Phase 3 (Weeks 9-12): **Production**
+Focus: Deployment, standards, enterprise features
+
+### Phase 4 (Week 13): **Polish**
+Focus: Documentation, demos, marketing
+
+---
+
+## 📝 Next Steps
+
+1. **Review this plan** - Adjust priorities based on your timeline
+2. **Start with Quick Wins** - Build momentum with visible improvements
+3. **Implement Phase 1** - Foundation is critical
+4. **Measure everything** - Track metrics from day 1
+5. **Iterate based on data** - Let metrics guide priorities
+
+---
+
+**Remember**: Process beats intelligence long-term. Your moat is the orchestration, not the models.
