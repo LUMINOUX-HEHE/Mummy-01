@@ -1,0 +1,44 @@
+{
+    "name": "react-typescript-starter",
+    "template_type": "react-typescript",
+    "version": "2.0.0",
+    "description": "Minimal React + TypeScript frontend template",
+    "tech_stack": {
+        "frontend_framework": "react",
+        "use_typescript": true
+    },
+    "structure": {
+        "app/": {
+            "layout.tsx": "Root layout",
+            "page.tsx": "Home page",
+            "globals.css": "Global styles"
+        },
+        "components/": {
+            "ui/": "UI components",
+            "shared/": "Shared components"
+        },
+        "hooks/": "Custom React hooks",
+        "lib/": "Utility functions",
+        "styles/": "Extra styling",
+        "public/": "Static assets",
+        ".gitignore": "Git ignore",
+        "components.json": "shadcn config",
+        "next.config.mjs": "Next.js config",
+        "postcss.config.mjs": "PostCSS config",
+        "package.json": "Dependencies",
+        "tsconfig.json": "TypeScript config"
+    },
+    "phases": {
+        "foundation": [
+            "package.json",
+            "tsconfig.json",
+            "next.config.mjs",
+            "postcss.config.mjs",
+            "components.json",
+            ".gitignore",
+            "app/layout.tsx",
+            "app/page.tsx",
+            "app/globals.css"
+        ]
+    }
+}

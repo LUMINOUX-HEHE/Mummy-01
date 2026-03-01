@@ -1,0 +1,46 @@
+============================= test session starts =============================
+platform win32 -- Python 3.10.11, pytest-7.4.3, pluggy-1.6.0
+rootdir: C:\Users\Sahil\Pictures\brain\brain\mummy
+configfile: pyproject.toml
+plugins: anyio-4.12.1, asyncio-0.23.3
+asyncio: mode=auto
+collected 28 items
+
+tests\test_frontend_phases.py ......................F.....               [100%]
+
+================================== FAILURES ===================================
+_________ TestFrontendPhaseExecutor.test_create_minimal_project_setup _________
+
+self = <mummy.tests.test_frontend_phases.TestFrontendPhaseExecutor object at 0x000002BD29419960>
+temp_project_root = WindowsPath('C:/Users/Sahil/AppData/Local/Temp/mummy_test_gof7u8ma')
+mock_artifact_manager = <MagicMock id='3011464517648'>
+mock_ai_interface = <MagicMock id='3011464525472'>
+mock_skills_manager = <MagicMock id='3011464574000'>
+sample_config = {'agents': {'backend_coding': {'max_tokens': 16000, 'model': 'claude-sonnet-4-20250514', 'provider': 'anthropic', 'tem... 'system': {'confidence_threshold': 0.8, 'max_fix_iterations': 3, 'max_phase_retries': 2, 'phase_retry_delay': 5, ...}}
+
+    def test_create_minimal_project_setup(self, temp_project_root, mock_artifact_manager, mock_ai_interface, mock_skills_manager, sample_config):
+        """Test minimal project setup creation."""
+        executor = FrontendPhaseExecutor(
+            project_root=temp_project_root,
+            artifact_manager=mock_artifact_manager,
+            ai_interface=mock_ai_interface,
+            skills_manager=mock_skills_manager,
+            config=sample_config,
+            timeout_per_phase=600
+        )
+    
+        tech_stack = {"frontend_framework": "react", "use_typescript": True}
+        executor._create_minimal_project_setup(tech_stack)
+    
+>       assert (temp_project_root / "package.json").exists()
+E       AssertionError: assert False
+E        +  where False = <bound method Path.exists of WindowsPath('C:/Users/Sahil/AppData/Local/Temp/mummy_test_gof7u8ma/package.json')>()
+E        +    where <bound method Path.exists of WindowsPath('C:/Users/Sahil/AppData/Local/Temp/mummy_test_gof7u8ma/package.json')> = (WindowsPath('C:/Users/Sahil/AppData/Local/Temp/mummy_test_gof7u8ma') / 'package.json').exists
+
+tests\test_frontend_phases.py:259: AssertionError
+---------------------------- Captured stdout call -----------------------------
+[FRONTEND] Created minimal package.json
+[FRONTEND] Created minimal tsconfig.json
+=========================== short test summary info ===========================
+FAILED tests/test_frontend_phases.py::TestFrontendPhaseExecutor::test_create_minimal_project_setup
+======================== 1 failed, 27 passed in 0.14s =========================

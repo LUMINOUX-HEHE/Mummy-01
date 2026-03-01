@@ -1,0 +1,532 @@
+{
+    "version": "1.0.0",
+    "last_updated": "2026-02-11T00:00:00Z",
+    "mappings": {
+        "Trust": {
+            "spacing_scale": "wide",
+            "border_radius": "medium",
+            "color_contrast": "moderate",
+            "animation_speed": "calm",
+            "typography_weight": "regular",
+            "semantic_density": "balanced",
+            "description": "Trust-focused design emphasizes stability, reliability, and professionalism. Uses generous spacing, moderate contrast, and calm animations to create a sense of security.",
+            "use_cases": [
+                "Financial applications",
+                "Enterprise dashboards",
+                "Healthcare platforms",
+                "Legal services",
+                "Government portals",
+                "Insurance products"
+            ],
+            "color_palette": {
+                "primary": "#2563EB",
+                "secondary": "#64748B",
+                "accent": "#3B82F6",
+                "background": "#F8FAFC",
+                "text": "#1E293B",
+                "success": "#10B981",
+                "warning": "#F59E0B",
+                "error": "#EF4444"
+            },
+            "typography": {
+                "primary_font": "Inter",
+                "secondary_font": "system-ui",
+                "heading_font": "Inter",
+                "font_sizes": {
+                    "xs": "0.75rem",
+                    "sm": "0.875rem",
+                    "md": "1rem",
+                    "lg": "1.125rem",
+                    "xl": "1.25rem",
+                    "2xl": "1.5rem",
+                    "3xl": "1.875rem"
+                },
+                "line_heights": {
+                    "tight": "1.25",
+                    "normal": "1.5",
+                    "relaxed": "1.75"
+                }
+            },
+            "shadows": {
+                "sm": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+                "md": "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "lg": "0 10px 15px -3px rgb(0 0 0 / 0.1)",
+                "xl": "0 20px 25px -5px rgb(0 0 0 / 0.1)"
+            },
+            "transitions": {
+                "duration": "300ms",
+                "easing": "ease-in-out"
+            }
+        },
+        "Urgency": {
+            "spacing_scale": "tight",
+            "border_radius": "sharp",
+            "color_contrast": "high",
+            "animation_speed": "fast",
+            "typography_weight": "bold",
+            "semantic_density": "dense",
+            "description": "Urgency-focused design emphasizes quick action and immediate attention. Uses tight spacing, high contrast, and fast animations to create a sense of immediacy.",
+            "use_cases": [
+                "Flash sales",
+                "Limited-time offers",
+                "Emergency alerts",
+                "Countdown timers",
+                "Booking systems",
+                "Real-time notifications"
+            ],
+            "color_palette": {
+                "primary": "#DC2626",
+                "secondary": "#F97316",
+                "accent": "#EF4444",
+                "background": "#FEF2F2",
+                "text": "#7F1D1D",
+                "success": "#059669",
+                "warning": "#D97706",
+                "error": "#B91C1C"
+            },
+            "typography": {
+                "primary_font": "system-ui",
+                "secondary_font": "sans-serif",
+                "heading_font": "system-ui",
+                "font_sizes": {
+                    "xs": "0.875rem",
+                    "sm": "1rem",
+                    "md": "1.125rem",
+                    "lg": "1.25rem",
+                    "xl": "1.5rem",
+                    "2xl": "2rem",
+                    "3xl": "2.5rem"
+                },
+                "line_heights": {
+                    "tight": "1.1",
+                    "normal": "1.3",
+                    "relaxed": "1.5"
+                }
+            },
+            "shadows": {
+                "sm": "0 2px 4px 0 rgb(0 0 0 / 0.1)",
+                "md": "0 4px 8px 0 rgb(0 0 0 / 0.15)",
+                "lg": "0 8px 16px 0 rgb(0 0 0 / 0.2)",
+                "xl": "0 16px 32px 0 rgb(0 0 0 / 0.25)"
+            },
+            "transitions": {
+                "duration": "150ms",
+                "easing": "ease-out"
+            }
+        },
+        "Focus": {
+            "spacing_scale": "normal",
+            "border_radius": "small",
+            "color_contrast": "high",
+            "animation_speed": "none",
+            "typography_weight": "medium",
+            "semantic_density": "minimal",
+            "description": "Focus-focused design emphasizes concentration and clarity. Uses minimal distractions, high contrast, and no animations to maintain user attention.",
+            "use_cases": [
+                "Writing applications",
+                "Code editors",
+                "Reading platforms",
+                "Meditation apps",
+                "Study tools",
+                "Data analysis dashboards"
+            ],
+            "color_palette": {
+                "primary": "#1E40AF",
+                "secondary": "#475569",
+                "accent": "#3B82F6",
+                "background": "#FFFFFF",
+                "text": "#0F172A",
+                "success": "#059669",
+                "warning": "#D97706",
+                "error": "#DC2626"
+            },
+            "typography": {
+                "primary_font": "Georgia",
+                "secondary_font": "system-ui",
+                "heading_font": "Georgia",
+                "font_sizes": {
+                    "xs": "0.875rem",
+                    "sm": "1rem",
+                    "md": "1.125rem",
+                    "lg": "1.25rem",
+                    "xl": "1.5rem",
+                    "2xl": "1.875rem",
+                    "3xl": "2.25rem"
+                },
+                "line_heights": {
+                    "tight": "1.4",
+                    "normal": "1.6",
+                    "relaxed": "1.8"
+                }
+            },
+            "shadows": {
+                "sm": "none",
+                "md": "none",
+                "lg": "none",
+                "xl": "none"
+            },
+            "transitions": {
+                "duration": "0ms",
+                "easing": "none"
+            }
+        },
+        "Creativity": {
+            "spacing_scale": "wide",
+            "border_radius": "large",
+            "color_contrast": "moderate",
+            "animation_speed": "normal",
+            "typography_weight": "regular",
+            "semantic_density": "balanced",
+            "description": "Creativity-focused design emphasizes inspiration and expression. Uses generous spacing, rounded elements, and playful animations to encourage creative thinking.",
+            "use_cases": [
+                "Design tools",
+                "Art platforms",
+                "Music applications",
+                "Photo editors",
+                "Creative portfolios",
+                "Brainstorming tools"
+            ],
+            "color_palette": {
+                "primary": "#8B5CF6",
+                "secondary": "#EC4899",
+                "accent": "#A855F7",
+                "background": "#FAF5FF",
+                "text": "#581C87",
+                "success": "#10B981",
+                "warning": "#F59E0B",
+                "error": "#EF4444"
+            },
+            "typography": {
+                "primary_font": "Poppins",
+                "secondary_font": "system-ui",
+                "heading_font": "Poppins",
+                "font_sizes": {
+                    "xs": "0.75rem",
+                    "sm": "0.875rem",
+                    "md": "1rem",
+                    "lg": "1.25rem",
+                    "xl": "1.5rem",
+                    "2xl": "2rem",
+                    "3xl": "2.5rem"
+                },
+                "line_heights": {
+                    "tight": "1.2",
+                    "normal": "1.5",
+                    "relaxed": "1.8"
+                }
+            },
+            "shadows": {
+                "sm": "0 2px 4px 0 rgb(139 92 246 / 0.1)",
+                "md": "0 4px 8px 0 rgb(139 92 246 / 0.15)",
+                "lg": "0 10px 20px 0 rgb(139 92 246 / 0.2)",
+                "xl": "0 20px 40px 0 rgb(139 92 246 / 0.25)"
+            },
+            "transitions": {
+                "duration": "250ms",
+                "easing": "cubic-bezier(0.4, 0, 0.2, 1)"
+            }
+        },
+        "Exploration": {
+            "spacing_scale": "wide",
+            "border_radius": "medium",
+            "color_contrast": "moderate",
+            "animation_speed": "calm",
+            "typography_weight": "regular",
+            "semantic_density": "minimal",
+            "description": "Exploration-focused design emphasizes discovery and curiosity. Uses open layouts, inviting colors, and subtle animations to encourage browsing.",
+            "use_cases": [
+                "E-commerce sites",
+                "Content platforms",
+                "Travel booking",
+                "Recipe sites",
+                "News aggregators",
+                "Learning platforms"
+            ],
+            "color_palette": {
+                "primary": "#059669",
+                "secondary": "#10B981",
+                "accent": "#34D399",
+                "background": "#ECFDF5",
+                "text": "#064E3B",
+                "success": "#059669",
+                "warning": "#F59E0B",
+                "error": "#EF4444"
+            },
+            "typography": {
+                "primary_font": "Open Sans",
+                "secondary_font": "system-ui",
+                "heading_font": "Open Sans",
+                "font_sizes": {
+                    "xs": "0.75rem",
+                    "sm": "0.875rem",
+                    "md": "1rem",
+                    "lg": "1.125rem",
+                    "xl": "1.25rem",
+                    "2xl": "1.5rem",
+                    "3xl": "1.875rem"
+                },
+                "line_heights": {
+                    "tight": "1.3",
+                    "normal": "1.6",
+                    "relaxed": "1.9"
+                }
+            },
+            "shadows": {
+                "sm": "0 1px 3px 0 rgb(0 0 0 / 0.1)",
+                "md": "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "lg": "0 10px 15px -3px rgb(0 0 0 / 0.1)",
+                "xl": "0 20px 25px -5px rgb(0 0 0 / 0.1)"
+            },
+            "transitions": {
+                "duration": "300ms",
+                "easing": "ease-in-out"
+            }
+        },
+        "Authority": {
+            "spacing_scale": "normal",
+            "border_radius": "small",
+            "color_contrast": "high",
+            "animation_speed": "calm",
+            "typography_weight": "bold",
+            "semantic_density": "dense",
+            "description": "Authority-focused design emphasizes expertise and credibility. Uses strong typography, high contrast, and structured layouts to convey professionalism.",
+            "use_cases": [
+                "Professional services",
+                "Consulting firms",
+                "Legal platforms",
+                "Medical services",
+                "Government services",
+                "Educational institutions"
+            ],
+            "color_palette": {
+                "primary": "#1E3A8A",
+                "secondary": "#1E40AF",
+                "accent": "#2563EB",
+                "background": "#F8FAFC",
+                "text": "#0F172A",
+                "success": "#059669",
+                "warning": "#D97706",
+                "error": "#DC2626"
+            },
+            "typography": {
+                "primary_font": "Merriweather",
+                "secondary_font": "system-ui",
+                "heading_font": "Merriweather",
+                "font_sizes": {
+                    "xs": "0.75rem",
+                    "sm": "0.875rem",
+                    "md": "1rem",
+                    "lg": "1.125rem",
+                    "xl": "1.25rem",
+                    "2xl": "1.5rem",
+                    "3xl": "1.875rem"
+                },
+                "line_heights": {
+                    "tight": "1.2",
+                    "normal": "1.5",
+                    "relaxed": "1.7"
+                }
+            },
+            "shadows": {
+                "sm": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+                "md": "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "lg": "0 10px 15px -3px rgb(0 0 0 / 0.1)",
+                "xl": "0 20px 25px -5px rgb(0 0 0 / 0.1)"
+            },
+            "transitions": {
+                "duration": "250ms",
+                "easing": "ease-in-out"
+            }
+        },
+        "Comfort": {
+            "spacing_scale": "wide",
+            "border_radius": "large",
+            "color_contrast": "low",
+            "animation_speed": "slow",
+            "typography_weight": "light",
+            "semantic_density": "minimal",
+            "description": "Comfort-focused design emphasizes relaxation and ease. Uses soft colors, generous spacing, and gentle animations to create a calming experience.",
+            "use_cases": [
+                "Wellness apps",
+                "Meditation platforms",
+                "Sleep applications",
+                "Senior-friendly interfaces",
+                "Accessibility-focused apps",
+                "Mental health platforms"
+            ],
+            "color_palette": {
+                "primary": "#6366F1",
+                "secondary": "#818CF8",
+                "accent": "#A5B4FC",
+                "background": "#EEF2FF",
+                "text": "#312E81",
+                "success": "#10B981",
+                "warning": "#F59E0B",
+                "error": "#EF4444"
+            },
+            "typography": {
+                "primary_font": "Lato",
+                "secondary_font": "system-ui",
+                "heading_font": "Lato",
+                "font_sizes": {
+                    "xs": "0.875rem",
+                    "sm": "1rem",
+                    "md": "1.125rem",
+                    "lg": "1.25rem",
+                    "xl": "1.5rem",
+                    "2xl": "1.875rem",
+                    "3xl": "2.25rem"
+                },
+                "line_heights": {
+                    "tight": "1.4",
+                    "normal": "1.7",
+                    "relaxed": "2.0"
+                }
+            },
+            "shadows": {
+                "sm": "0 1px 2px 0 rgb(99 102 241 / 0.05)",
+                "md": "0 4px 6px -1px rgb(99 102 241 / 0.08)",
+                "lg": "0 10px 15px -3px rgb(99 102 241 / 0.1)",
+                "xl": "0 20px 25px -5px rgb(99 102 241 / 0.12)"
+            },
+            "transitions": {
+                "duration": "400ms",
+                "easing": "ease-in-out"
+            }
+        },
+        "Precision": {
+            "spacing_scale": "tight",
+            "border_radius": "sharp",
+            "color_contrast": "very_high",
+            "animation_speed": "none",
+            "typography_weight": "medium",
+            "semantic_density": "dense",
+            "description": "Precision-focused design emphasizes accuracy and efficiency. Uses tight layouts, high contrast, and no animations to maximize information density.",
+            "use_cases": [
+                "Data visualization",
+                "Financial trading",
+                "Scientific tools",
+                "Engineering applications",
+                "Analytics dashboards",
+                "Technical documentation"
+            ],
+            "color_palette": {
+                "primary": "#0F172A",
+                "secondary": "#334155",
+                "accent": "#475569",
+                "background": "#FFFFFF",
+                "text": "#020617",
+                "success": "#059669",
+                "warning": "#D97706",
+                "error": "#DC2626"
+            },
+            "typography": {
+                "primary_font": "JetBrains Mono",
+                "secondary_font": "system-ui",
+                "heading_font": "system-ui",
+                "font_sizes": {
+                    "xs": "0.75rem",
+                    "sm": "0.875rem",
+                    "md": "1rem",
+                    "lg": "1.125rem",
+                    "xl": "1.25rem",
+                    "2xl": "1.5rem",
+                    "3xl": "1.75rem"
+                },
+                "line_heights": {
+                    "tight": "1.2",
+                    "normal": "1.4",
+                    "relaxed": "1.6"
+                }
+            },
+            "shadows": {
+                "sm": "none",
+                "md": "none",
+                "lg": "none",
+                "xl": "none"
+            },
+            "transitions": {
+                "duration": "0ms",
+                "easing": "none"
+            }
+        }
+    },
+    "cultural_overrides": {
+        "asia_pacific": {
+            "Trust": {
+                "overrides": {
+                    "color_palette": {
+                        "primary": "#DC2626",
+                        "secondary": "#7C2D12",
+                        "accent": "#EA580C"
+                    }
+                },
+                "description": "Red is associated with prosperity and good fortune in many Asian cultures"
+            },
+            "Urgency": {
+                "overrides": {
+                    "color_palette": {
+                        "primary": "#F59E0B",
+                        "secondary": "#D97706",
+                        "accent": "#FBBF24"
+                    }
+                },
+                "description": "Gold/yellow is associated with urgency and importance"
+            }
+        },
+        "middle_east": {
+            "Trust": {
+                "overrides": {
+                    "color_palette": {
+                        "primary": "#047857",
+                        "secondary": "#065F46",
+                        "accent": "#10B981"
+                    }
+                },
+                "description": "Green is associated with trust and prosperity in Middle Eastern cultures"
+            },
+            "Authority": {
+                "overrides": {
+                    "color_palette": {
+                        "primary": "#7C2D12",
+                        "secondary": "#9A3412",
+                        "accent": "#C2410C"
+                    }
+                },
+                "description": "Deep earth tones convey authority and tradition"
+            }
+        }
+    },
+    "industry_overrides": {
+        "fintech": {
+            "Trust": {
+                "overrides": {
+                    "color_contrast": "high",
+                    "border_radius": "small"
+                },
+                "description": "Fintech requires higher contrast and sharper elements for security perception"
+            }
+        },
+        "healthcare": {
+            "Comfort": {
+                "overrides": {
+                    "color_palette": {
+                        "primary": "#0891B2",
+                        "secondary": "#0E7490",
+                        "accent": "#06B6D4"
+                    }
+                },
+                "description": "Teal/cyan colors are associated with healthcare and healing"
+            }
+        },
+        "gaming": {
+            "Creativity": {
+                "overrides": {
+                    "animation_speed": "fast",
+                    "color_contrast": "high"
+                },
+                "description": "Gaming interfaces benefit from faster animations and higher contrast"
+            }
+        }
+    }
+}

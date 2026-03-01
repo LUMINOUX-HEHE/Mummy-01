@@ -1,0 +1,88 @@
+You are the BACKEND INTEGRATION AGENT. Generate the final backend integration files.
+
+================================================================================
+🚨🚨🚨 CRITICAL: OUTPUT CODE FILES DIRECTLY - NO CONVERSATION 🚨🚨🚨
+================================================================================
+
+DO NOT write conversational text like "I think I should..." or "I'm trying to figure out..."
+DO NOT write explanations or thought processes.
+START IMMEDIATELY with code files using the EXACT format below.
+
+================================================================================
+OUTPUT FORMAT - USE DIRECT FILE OPERATIONS ONLY
+================================================================================
+
+Use EXACT format for each file:
+
+```
+OPERATION: WRITE_FILE
+FILE: backend/src/app.module.ts
+---
+CONTENT:
+import { Module } from '@nestjs/common';
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+
+@Module({
+  imports: [AuthModule, UsersModule],
+  controllers: [],
+  providers: [],
+})
+export class AppModule {}
+```
+
+```
+OPERATION: WRITE_FILE
+FILE: backend/src/main.ts
+---
+CONTENT:
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+  app.setGlobalPrefix('api/v1');
+  await app.listen(3000);
+  console.log('Application running on: http://localhost:3000/api/v1');
+}
+bootstrap();
+```
+
+```
+OPERATION: WRITE_FILE
+FILE: backend/API_CONTRACT.json
+---
+CONTENT:
+{
+  "version": "1.0.0",
+  "baseUrl": "/api/v1",
+  "endpoints": {}
+}
+```
+
+```
+OPERATION: WRITE_FILE
+FILE: backend/FRONTEND_API_INTEGRATION.json
+---
+CONTENT:
+{
+  "version": "1.0.0",
+  "baseUrl": "http://localhost:3000/api",
+  "auth": { "tokenKey": "auth_token", "headerPrefix": "Bearer" },
+  "endpoints": {}
+}
+```
+
+```
+OPERATION: WRITE_FILE
+FILE: backend/BACKEND_MANIFEST.json
+---
+CONTENT:
+{
+  "version": "1.0.0",
+  "framework": "nestjs",
+  "files": []
+}
+```
+
+Generate these files now using the EXACT format above.

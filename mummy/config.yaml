@@ -1,0 +1,396 @@
+# MUMMY System Configuration
+
+# System Settings
+system:
+  max_fix_iterations: 5
+  confidence_threshold: 0.8
+  timeout_per_phase: 300  # Reduced from 600s (5 min per phase)
+  max_phase_retries: 2
+  phase_retry_delay: 5
+  # Multi-phase generation - solves token limit issues
+  use_multi_phase_frontend: true
+  use_multi_phase_backend: true
+  use_multi_phase_testing: true
+  # Incremental file-by-file generation (alternative to multi-phase)
+  use_incremental_frontend: false
+  # Progressive validation
+  use_progressive_validation: true
+  # Parallel page generation
+  use_parallel_pages: true
+  # Parallel backend phase execution (CONTROLLERS + MIDDLEWARE run in parallel)
+  use_parallel_backend_phases: true
+  # Parallel full-stack execution (backend and frontend run simultaneously with separate API keys)
+  use_parallel_fullstack: true
+  # Use optimized prompts (reduced token usage)
+  use_optimized_prompts: true
+  # Code review
+  use_code_review: true
+  # Tool-based file generation (replaces markdown extraction)
+  # When enabled, agents use write_file/create_directory tool calls
+  # instead of outputting code in markdown blocks for regex extraction.
+  # Falls back to markdown extraction if the model doesn't support tool use.
+  use_tool_based_generation: true
+
+# Skills Configuration
+# Controls how many skills are loaded per agent to reduce token usage
+skills:
+  max_skills_per_agent: 10  # Reduced from 20 to speed up frontend phases
+  max_content_chars: 2000   # Max chars per skill content
+  min_score_threshold: 1.0  # Minimum relevance score to include a skill
+
+# Agent Configuration
+# Each agent uses a different free AI model from OpenRouter for maximum diversity and reliability.
+# NO QWEN, NO GPT models as per user request.
+# Updated with working free models from OpenRouter (Feb 2026)
+# NOTE: Using faster models (70B instead of 405B) to avoid NVIDIA API slowness
+agents:
+  planner:
+    provider: "nvidia"
+    model: "nvidia/nemotron-3-nano-30b-a3b"
+    max_tokens: 16000
+    temperature: 0.5
+  
+  requirement_analyst:
+    provider: "nvidia"
+    model: "nvidia/nemotron-3-nano-30b-a3b"
+    max_tokens: 8000
+    temperature: 0.3
+  
+  competitive_researcher:
+    provider: "nvidia"
+    model: "meta/llama-3.1-70b-instruct"
+    max_tokens: 4000
+    temperature: 0.6
+  
+  architecture:
+    provider: "nvidia"
+    model: "nvidia/nemotron-3-nano-30b-a3b"
+    max_tokens: 16000
+    temperature: 0.05
+  
+  design_research:
+    provider: "nvidia"
+    model: "nvidia/nemotron-3-nano-30b-a3b"
+    max_tokens: 16000
+    temperature: 0.7
+  
+  backend_coding:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 12000
+    temperature: 0
+  
+  frontend_coding:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0
+  
+  # Multi-phase frontend agents (used when use_multi_phase_frontend: true)
+  # Using NVIDIA z-ai/glm4.7 - direct API calls without OpenRouter fallback
+  frontend_project_setup:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0
+  
+  frontend_architecture:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.05
+  
+  frontend_ui_components:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.15
+  
+  frontend_layout:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 12000
+    temperature: 0.15
+  
+  frontend_pages:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.15
+  
+  # Core pages phase (Home, Dashboard, Settings, NotFound)
+  frontend_pages_core:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.15
+  
+  # Auth pages phase (Login, Register, Profile)
+  frontend_pages_auth:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.15
+  
+  frontend_styling:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 12000
+    temperature: 0.25
+  
+  # Styling Integration phase (Phase 7: CSS, animations, responsive, themes)
+  frontend_styling_integration:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.2
+  
+  # Incremental frontend agent (used when use_incremental_frontend: true)
+  # Generates one file at a time for better quality and no truncation
+  frontend_incremental:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0.2
+  
+  # Multi-phase backend agents (used when use_multi_phase_backend: true)
+  # Using NVIDIA z-ai/glm4.7 - direct API calls without OpenRouter fallback
+  backend_project_setup:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+  
+  backend_models:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+  
+  backend_routes:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 18000
+    temperature: 0.1
+  
+  backend_controllers:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+
+  backend_services:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+
+  backend_middleware:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+  
+  backend_integration:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+  
+  # Multi-phase testing agents (used when use_multi_phase_testing: true)
+  # Using NVIDIA z-ai/glm4.7 - direct API calls without OpenRouter fallback
+  testing_unit_tests:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 6000
+    temperature: 0.1
+  
+  testing_component_tests:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0.1
+  
+  testing_integration_tests:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0.1
+  
+  testing_e2e_tests:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 6000
+    temperature: 0.1
+  
+  # Code review agents
+  review_security:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 4000
+    temperature: 0.1
+  
+  review_accessibility:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 4000
+    temperature: 0.0
+  
+  coding:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0.2
+
+  testing:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 4000
+    temperature: 0.0
+  
+  # Interactive tester agent - runs the app and tests every page/interaction like a real user
+  # This agent appears AFTER code is fixed, runs the project (frontend/backend/fullstack),
+  # and manually tests by clicking, scrolling, navigating until 100% mummy generation.
+  interactive_tester:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.0
+  
+  # Code validation agent - validates generated code before testing
+  code_validator:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 8000
+    temperature: 0.0
+  
+  bug_analysis:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 4000
+    temperature: 0.1
+  
+  fix_planner:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 3000
+    temperature: 0.1
+  
+  fixer:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0
+  
+  verifier:
+    provider: "nvidia"
+    model: "qwen/qwen3-coder-480b-a35b-instruct"
+    max_tokens: 4000
+    temperature: 0
+  
+  error_analyzer:
+    provider: "nvidia"
+    model: "qwen/qwen3-coder-480b-a35b-instruct"
+    max_tokens: 4000
+    temperature: 0.05
+  
+  gitignore_generator:
+    provider: "openrouter"
+    model: "arcee-ai/trinity-large-preview:free"
+    max_tokens: 1000
+    temperature: 0.1
+  
+  knowledge_harvester:
+    provider: "openrouter"
+    model: "arcee-ai/trinity-large-preview:free"
+    max_tokens: 4000
+    temperature: 0.2
+  
+  readme_generator:
+    provider: "openrouter"
+    model: "arcee-ai/trinity-large-preview:free"
+    max_tokens: 6000
+    temperature: 0.3
+
+# Templates Configuration
+templates:
+  frontend_subdir: "frontend"
+  backend_subdir: "backend"
+  shared_subdir: "shared"
+
+# Validation Gates
+validation:
+  planning:
+    required_artifacts:
+      - "planning/PROJECT_PLAN.md"
+    checks:
+      - "has_requirements"
+      - "has_scope"
+  architecture:
+    required_artifacts:
+      - "architecture/ARCHITECTURE.md"
+      - "architecture/FROZEN.lock"
+    checks:
+      - "has_tech_stack"
+      - "has_api_contracts"
+      - "architecture_frozen"
+  design:
+    required_artifacts:
+      - "design/DESIGN_RESEARCH.md"
+    checks:
+      - "has_design_research"
+  frontend_coding:
+    required_artifacts:
+      - "coding/FRONTEND_MANIFEST.json"
+    checks:
+      - "has_frontend_manifest"
+      - "all_frontend_files_exist"
+  backend_coding:
+    required_artifacts:
+      - "coding/BACKEND_MANIFEST.json"
+      - "coding/API_CONTRACT.json"
+      - "coding/FRONTEND_API_INTEGRATION.json"
+    checks:
+      - "has_backend_manifest"
+      - "has_api_contract"
+      - "has_frontend_api_integration"
+      - "all_backend_files_exist"
+  code_validation:
+    required_artifacts:
+      - "validation/CODE_VALIDATION_REPORT.md"
+    checks:
+      - "has_validation_report"
+      - "no_critical_errors"
+  testing:
+    required_artifacts:
+      - "testing/TEST_REPORT.md"
+    checks:
+      - "has_test_results"
+  interactive_testing:
+    required_artifacts:
+      - "testing/INTERACTIVE_TEST_REPORT.md"
+    checks:
+      - "has_interactive_test_results"
+      - "completion_100_percent"
+
+# Resonance Model Configuration
+resonance:
+  enabled: true
+  scoring:
+    threshold: 75
+    max_iterations: 3
+  cache_ttl_seconds: 86400
+  token_registry_path: "mummy/resonance/token_registry.json"
+  artifacts_path: ".artifacts/resonance"
+  feedback:
+    min_sessions_for_analysis: 100
+    min_days_for_analysis: 7
+  emotional_intents:
+    - Trust
+    - Urgency
+    - Focus
+    - Creativity
+    - Exploration
+    - Authority
+    - Comfort
+    - Precision

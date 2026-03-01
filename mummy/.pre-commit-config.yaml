@@ -1,0 +1,191 @@
+# Pre-commit hooks configuration
+# Install: pip install pre-commit && pre-commit install
+# Run manually: pre-commit run --all-files
+
+default_language_version:
+  python: python3.11
+
+default_stages:
+  - pre-commit
+  - pre-push
+
+minimum_pre_commit_version: "3.0.0"
+
+repos:
+  # General file checks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: check-yaml
+        args: [--unsafe]
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+          )$
+      - id: check-json
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+              mummy/.mummy_cache/.*|
+          )$
+      - id: check-toml
+      - id: check-xml
+        exclude: "mummy/core/templates/.*"
+      - id: check-case-conflict
+      - id: check-merge-conflict
+      - id: check-symlinks
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+        exclude: "mummy/core/templates/.*"
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: check-vcs-permalinks
+      - id: check-docstring-first
+      - id: debug-statements
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: "mummy/core/templates/.*"
+      - id: fix-byte-order-marker
+      - id: fix-encoding-pragma
+        args: [--pragma=# coding: utf-8]
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: name-tests-test
+        args: [--pytest-test-first]
+        exclude: "^mummy/tests/conftest\\.py$"
+      - id: no-commit-to-branch
+        args: [--branch, main, --branch, master]
+      - id: requirements-txt-fixer
+      - id: sort-simple-yaml
+        files: "^mummy/config.*\\.yaml$"
+      - id: trailing-whitespace
+        exclude: "mummy/core/templates/.*"
+
+  # Python code formatting
+  - repo: https://github.com/psf/black
+    rev: 24.1.1
+    hooks:
+      - id: black
+        language_version: python3.11
+        args: [--line-length=100]
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+              mummy/tests/fixtures/.*|
+          )$
+
+  # Python import sorting
+  - repo: https://github.com/pycqa/isort
+    rev: 5.13.2
+    hooks:
+      - id: isort
+        args: [--profile=black, --line-length=100]
+        exclude: "mummy/core/templates/.*"
+
+  # Python linting with flake8
+  - repo: https://github.com/pycqa/flake8
+    rev: 7.0.0
+    hooks:
+      - id: flake8
+        args: [--max-line-length=100, --ignore=E203,W503,E501]
+        additional_dependencies:
+          - flake8-bugbear
+          - flake8-comprehensions
+          - flake8-docstrings
+          - flake8-simplify
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+              mummy/tests/fixtures/.*|
+          )$
+
+  # Python type checking
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.8.0
+    hooks:
+      - id: mypy
+        args: [--ignore-missing-imports, --no-strict-optional]
+        additional_dependencies:
+          - types-PyYAML
+          - types-requests
+          - types-toml
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+              mummy/tests/.*|
+          )$
+
+  # Security checks
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.7.7
+    hooks:
+      - id: bandit
+        args: [-ll, --skip=B101,B601]
+        exclude: "mummy/tests/.*"
+
+  # Check for secrets
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.4.0
+    hooks:
+      - id: detect-secrets
+        args: [--baseline, .secrets.baseline]
+        exclude: |
+          (?x)^(
+              mummy/\\.env|
+              mummy/\\.env\\.example|
+              mummy/core/templates/.*|
+          )$
+
+  # Python docstring formatting
+  - repo: https://github.com/pycqa/pydocstyle
+    rev: 6.3.0
+    hooks:
+      - id: pydocstyle
+        args: [--ignore=D100,D101,D102,D103,D104,D105,D107,D203,D212,D213]
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+              mummy/tests/.*|
+          )$
+
+  # Prettier for JSON, YAML, Markdown
+  - repo: https://github.com/pre-commit/mirrors-prettier
+    rev: v3.1.0
+    hooks:
+      - id: prettier
+        types_or: [yaml, json, markdown]
+        exclude: |
+          (?x)^(
+              mummy/core/templates/.*|
+              mummy/\\.mummy_cache/.*|
+          )$
+
+  # Spell checking
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.2.6
+    hooks:
+      - id: codespell
+        args: [--skip="*.lock,*.min.js,*.min.css", --ignore-words=.codespellignore]
+        types_or: [python, markdown, text]
+        exclude: "mummy/core/templates/.*"
+
+  # Markdown linting
+  - repo: https://github.com/igorshubovych/markdownlint-cli
+    rev: v0.39.0
+    hooks:
+      - id: markdownlint
+        args: [--disable=MD013, MD033, MD041, --]
+        exclude: "mummy/core/templates/.*"
+
+# CI configuration
+ci:
+  autofix_commit_msg: |
+    [pre-commit.ci] auto fixes from pre-commit.com hooks
+
+    for more information, see https://pre-commit.ci
+  autofix_prs: true
+  autoupdate_branch: ''
+  autoupdate_commit_msg: '[pre-commit.ci] pre-commit autoupdate'
+  autoupdate_schedule: weekly
+  skip: []
+  submodules: false

@@ -1,0 +1,10 @@
+﻿python : 
+C:\Users\Sahil\AppData\Local\Programs\Python\Python310\python.exe: No 
+module named flake8
+At line:1 char:1
++ python -m flake8 mummy > flake8_out.txt 2>&1
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\Sahil\...le nam 
+   ed flake8:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

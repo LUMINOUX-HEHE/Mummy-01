@@ -1,0 +1,8 @@
+﻿python : mypy: can't read file 'mummy': No such file or directory
+At line:1 char:1
++ python -m mypy mummy --ignore-missing-imports > mypy_out.txt 2>&1
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (mypy: can't rea...le or  
+   directory:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

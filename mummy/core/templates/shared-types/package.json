@@ -1,0 +1,58 @@
+{
+    "name": "@mummy/shared-types",
+    "version": "1.0.0",
+    "description": "Shared TypeScript types for MUMMY frontend and backend",
+    "main": "dist/index.js",
+    "module": "dist/index.mjs",
+    "types": "dist/index.d.ts",
+    "exports": {
+        ".": {
+            "import": "./dist/index.mjs",
+            "require": "./dist/index.js",
+            "types": "./dist/index.d.ts"
+        },
+        "./user": {
+            "import": "./dist/user/index.mjs",
+            "require": "./dist/user/index.js",
+            "types": "./dist/user/index.d.ts"
+        },
+        "./auth": {
+            "import": "./dist/auth/index.mjs",
+            "require": "./dist/auth/index.js",
+            "types": "./dist/auth/index.d.ts"
+        },
+        "./api": {
+            "import": "./dist/api/index.mjs",
+            "require": "./dist/api/index.js",
+            "types": "./dist/api/index.d.ts"
+        }
+    },
+    "scripts": {
+        "build": "tsup",
+        "dev": "tsup --watch",
+        "typecheck": "tsc --noEmit",
+        "clean": "rm -rf dist",
+        "prepublishOnly": "npm run build"
+    },
+    "keywords": [
+        "typescript",
+        "shared-types",
+        "mummy",
+        "frontend",
+        "backend"
+    ],
+    "author": "MUMMY",
+    "license": "MIT",
+    "devDependencies": {
+        "tsup": "^8.0.0",
+        "typescript": "^5.3.0"
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/mummy/shared-types"
+    }
+}

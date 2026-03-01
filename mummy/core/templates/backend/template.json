@@ -1,0 +1,31 @@
+{
+    "name": "nestjs-starter",
+    "template_type": "nestjs",
+    "version": "2.0.0",
+    "description": "Minimal NestJS backend template",
+    "tech_stack": {
+        "backend_framework": "nestjs",
+        "use_typescript": true,
+        "has_backend": true
+    },
+    "structure": {
+        "src/": {
+            "main.ts": "Entry point",
+            "app.module.ts": "Root module",
+            "config/": "Configuration",
+            "modules/": "Feature modules"
+        },
+        "package.json": "Dependencies",
+        "tsconfig.json": "TypeScript config",
+        "nest-cli.json": "NestJS CLI config"
+    },
+    "phases": {
+        "foundation": [
+            "package.json",
+            "tsconfig.json",
+            "nest-cli.json",
+            "src/main.ts",
+            "src/app.module.ts"
+        ]
+    }
+}

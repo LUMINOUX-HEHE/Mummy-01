@@ -1,0 +1,10 @@
+﻿python : 
+C:\Users\Sahil\AppData\Local\Programs\Python\Python310\python.exe: No 
+module named pylint
+At line:1 char:1
++ python -m pylint mummy > pylint_out.txt 2>&1
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\Sahil\...le name 
+   d pylint:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

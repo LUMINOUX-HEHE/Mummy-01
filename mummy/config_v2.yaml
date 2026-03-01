@@ -1,0 +1,325 @@
+# MUMMY System Configuration V2
+# Production-grade configuration with optimized settings
+
+# System Settings
+system:
+  # Maximum bug-fix iterations (reduced from 1000 for performance)
+  max_fix_iterations: 3
+  # Minimum confidence threshold to proceed
+  confidence_threshold: 0.7
+  # Timeout per phase in seconds
+  timeout_per_phase: 600
+  # Maximum retries per phase
+  max_phase_retries: 2
+  # Delay between retries in seconds
+  phase_retry_delay: 5
+  # Enable parallel execution of independent phases
+  enable_parallel_execution: true
+  # Enable streaming responses
+  enable_streaming: true
+  # Enable response caching
+  enable_caching: true
+  # Cache TTL in seconds
+  cache_ttl_seconds: 3600
+
+# Agent Configuration
+# Each agent uses optimized AI models with appropriate token limits
+agents:
+  planner:
+    provider: "openrouter"
+    model: "openrouter/pony-alpha"
+    max_tokens: 4000  # Optimized for planning tasks
+    temperature: 0.2
+    timeout: 300
+    capabilities: ["reasoning"]
+    skills: ["docx", "web_search"]
+  
+  architecture:
+    provider: "openrouter"
+    model: "nvidia/nemotron-3-nano-30b-a3b:free"
+    max_tokens: 6000  # Optimized for architecture design
+    temperature: 0.1
+    timeout: 600
+    capabilities: ["reasoning"]
+    skills: ["docx", "web_search"]
+  
+  design_research:
+    provider: "openrouter"
+    model: "deepseek/deepseek-r1-0528:free"
+    max_tokens: 4000  # Reduced from 8000 for better performance
+    temperature: 0.3
+    timeout: 600
+    capabilities: ["reasoning"]
+    skills: ["web_search", "web_fetch", "frontend-design"]
+  
+  frontend_coding:
+    provider: "nvidia"
+    model: "qwen/qwen3-coder-480b-a35b-instruct"
+    max_tokens: 16000  # Optimized for complete frontend code generation
+    temperature: 0.7
+    timeout: 1200
+    capabilities: ["code_generation", "streaming"]
+    skills: ["frontend-design", "web_search"]
+  
+  backend_coding:
+    provider: "nvidia"
+    model: "qwen/qwen3-coder-480b-a35b-instruct"
+    max_tokens: 8000  # Reduced from 12000 for better performance
+    temperature: 0.7
+    timeout: 1200
+    capabilities: ["code_generation", "streaming"]
+    skills: ["web_search"]
+  
+  code_validator:
+    provider: "openrouter"
+    model: "meta-llama/llama-3.3-70b-instruct:free"
+    max_tokens: 8000  # Optimized for code validation
+    temperature: 0.0
+    timeout: 300
+    capabilities: ["reasoning"]
+    skills: []
+  
+  testing:
+    provider: "openrouter"
+    model: "nvidia/nemotron-nano-9b-v2:free"
+    max_tokens: 2000  # Optimized for testing tasks
+    temperature: 0.0
+    timeout: 600
+    capabilities: ["code_generation"]
+    skills: ["bash_tool"]
+  
+  # Interactive tester agent - runs the app and tests like a real user
+  # Clicks buttons, scrolls, navigates pages, fills forms, checks responsiveness
+  # Loops until 100% mummy generation completion
+  interactive_tester:
+    provider: "openrouter"
+    model: "z-ai/glm-4.5-air:free"
+    max_tokens: 8000
+    temperature: 0.0
+    timeout: 900
+    capabilities: ["code_generation", "reasoning"]
+    skills: ["bash_tool", "browser_automation"]
+  
+  bug_analysis:
+    provider: "openrouter"
+    model: "tngtech/deepseek-r1t2-chimera:free"
+    max_tokens: 4000  # Optimized for bug analysis
+    temperature: 0.1
+    timeout: 300
+    capabilities: ["reasoning"]
+    skills: ["web_search"]
+  
+  fix_planner:
+    provider: "openrouter"
+    model: "arcee-ai/trinity-large-preview:free"
+    max_tokens: 3000  # Optimized for fix planning
+    temperature: 0.1
+    timeout: 300
+    capabilities: ["reasoning"]
+    skills: []
+  
+  fixer:
+    provider: "openrouter"
+    model: "z-ai/glm-4.5-air:free"
+    max_tokens: 6000  # Optimized for code fixes
+    temperature: 0.1
+    timeout: 600
+    capabilities: ["code_generation", "streaming"]
+    skills: ["str_replace"]
+  
+  verifier:
+    provider: "openrouter"
+    model: "deepseek/deepseek-r1-0528:free"
+    max_tokens: 4000  # Optimized for verification
+    temperature: 0.2
+    timeout: 300
+    capabilities: ["reasoning"]
+    skills: ["docx"]
+
+# Validation Gates
+validation:
+  planning:
+    required_artifacts:
+      - "planning/PROJECT_PLAN.md"
+    checks:
+      - "has_requirements"
+      - "has_scope"
+      - "has_phase_instructions"
+  
+  architecture:
+    required_artifacts:
+      - "architecture/ARCHITECTURE.md"
+      - "architecture/FROZEN.lock"
+    checks:
+      - "has_tech_stack"
+      - "has_api_contracts"
+      - "architecture_frozen"
+  
+  design:
+    required_artifacts:
+      - "design/DESIGN_RESEARCH.md"
+    checks:
+      - "has_design_research"
+  
+  frontend_coding:
+    required_artifacts:
+      - "coding/FRONTEND_MANIFEST.json"
+    checks:
+      - "has_frontend_manifest"
+      - "all_frontend_files_exist"
+      - "code_compiles"
+  
+  backend_coding:
+    required_artifacts:
+      - "coding/BACKEND_MANIFEST.json"
+      - "coding/API_CONTRACT.json"
+      - "coding/FRONTEND_API_INTEGRATION.json"
+    checks:
+      - "has_backend_manifest"
+      - "has_api_contract"
+      - "has_frontend_api_integration"
+      - "all_backend_files_exist"
+      - "code_compiles"
+  
+  code_validation:
+    required_artifacts:
+      - "validation/CODE_VALIDATION_REPORT.md"
+    checks:
+      - "has_validation_report"
+      - "no_critical_errors"
+  
+  testing:
+    required_artifacts:
+      - "testing/TEST_REPORT.md"
+    checks:
+      - "has_test_results"
+      - "tests_pass"
+  
+  verification:
+    required_artifacts:
+      - "verification/VERIFICATION.md"
+    checks:
+      - "verification_complete"
+      - "all_checks_pass"
+
+# Skills Configuration
+skills:
+  # Base path for skills directory
+  base_path: ".agent/skills/skills"
+  
+  # Loading strategy: eager, lazy, or hybrid
+  loading_strategy: "hybrid"
+  
+  # Cache configuration
+  cache_size: 100
+  cache_ttl_seconds: 3600
+  
+  # Common skills to preload (hybrid strategy)
+  preload_skills:
+    - "clean-code"
+    - "testing-patterns"
+    - "react-best-practices"
+    - "typescript-pro"
+    - "python-pro"
+    - "api-design-principles"
+
+# Artifact Configuration
+artifacts:
+  # Enable compression for large artifacts
+  enable_compression: true
+  compression_threshold: 10240  # 10KB
+  compression_type: "gzip"
+  
+  # Enable encryption (requires encryption_key in environment)
+  enable_encryption: false
+  encryption_type: "fernet"
+  
+  # Enable backups
+  enable_backups: true
+  max_backups: 5
+  
+  # Enable indexing
+  enable_indexing: true
+  index_update_interval: 60
+
+# AI Interface Configuration
+ai:
+  # Enable streaming responses
+  enable_streaming: true
+  
+  # Enable response caching
+  enable_caching: true
+  cache_ttl_seconds: 3600
+  
+  # Connection pool configuration
+  connection_pool:
+    max_connections: 10
+    max_idle_connections: 5
+    idle_timeout_seconds: 300
+    connection_timeout_seconds: 30
+  
+  # Rate limiting
+  rate_limits:
+    requests_per_minute: 60
+    requests_per_hour: 1000
+  
+  # Circuit breaker configuration
+  circuit_breaker:
+    failure_threshold: 5
+    recovery_timeout_seconds: 300
+
+# Workflow Configuration
+workflow:
+  # Enable parallel execution
+  enable_parallel: true
+  
+  # Phase priorities (lower = higher priority)
+  phase_priorities:
+    planning: 0
+    architecture: 0
+    design_research: 1
+    backend_coding: 1
+    frontend_coding: 1
+    testing: 1
+    verification: 2
+  
+  # Parallel phase groups
+  parallel_groups:
+    - ["backend_coding", "frontend_coding"]
+
+# Logging Configuration
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR, CRITICAL
+  level: "INFO"
+  
+  # Enable console output
+  console_output: true
+  
+  # Enable colored output
+  colored_output: true
+  
+  # Log file path (optional)
+  log_file: null
+  
+  # Maximum log entries in memory
+  max_memory_entries: 1000
+  
+  # Enable structured logging
+  structured_output: false
+
+# Performance Monitoring
+performance:
+  # Enable performance tracking
+  enable_tracking: true
+  
+  # Report interval in seconds
+  report_interval: 60
+  
+  # Metrics to track
+  metrics:
+    - "phase_durations"
+    - "api_call_counts"
+    - "error_counts"
+    - "token_usage"
+    - "cache_hit_rate"
+    - "skills_load_time"
