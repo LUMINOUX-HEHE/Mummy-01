@@ -1197,10 +1197,17 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
             print(f"[AI] Streaming failed for {provider}/{model}: {e}")
             print(f"[AI] Falling back to non-streaming call...")
             # Fallback: do a normal call and yield the full content as one chunk
-            response = self.call_model(
-                system_prompt, user_message, model, provider,
-                max_tokens, temperature, agent_name, timeout, key_index
-            )
+            # CRITICAL: For NVIDIA, explicitly disable internal streaming to avoid double-hang
+            if provider == "nvidia":
+                response = self._call_nvidia(
+                    system_prompt, user_message, model, max_tokens, temperature,
+                    timeout, history=None, key_index=key_index, use_streaming=False
+                )
+            else:
+                response = self.call_model(
+                    system_prompt, user_message, model, provider,
+                    max_tokens, temperature, agent_name, timeout, key_index
+                )
             yield response.get('content', '')
     
     def _stream_anthropic(self, system_prompt, user_message, model, max_tokens, temperature, timeout):
@@ -1241,8 +1248,10 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         import time as _time
         
         # Configurable timeouts
-        STREAM_CHUNK_TIMEOUT = 45   # Max seconds to wait between chunks (was 90)
-        STREAM_TOTAL_TIMEOUT = max(timeout or 300, 300)  # Overall streaming deadline (was 600)
+        STREAM_CHUNK_TIMEOUT = 45   # Max seconds to wait between chunks once streaming starts
+        # First token can take much longer on some NVIDIA models (e.g., minimax-m2.5)
+        FIRST_CHUNK_TIMEOUT = 150 if provider_name == "NVIDIA" else STREAM_CHUNK_TIMEOUT
+        STREAM_TOTAL_TIMEOUT = max(timeout or 300, 300)  # Overall streaming deadline
         
         messages = [
             {"role": "system", "content": system_prompt},
@@ -1267,76 +1276,90 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         elif timeout:
             kwargs["timeout"] = timeout
         
-        print(f"[AI] Starting streaming from {provider_name} (chunk_timeout={STREAM_CHUNK_TIMEOUT}s, total_timeout={STREAM_TOTAL_TIMEOUT}s)...")
-        stream = client.chat.completions.create(**kwargs)
-        
+        print(f"[AI] Connecting to {provider_name} for streaming (first_chunk_timeout={FIRST_CHUNK_TIMEOUT}s, chunk_timeout={STREAM_CHUNK_TIMEOUT}s, total_timeout={STREAM_TOTAL_TIMEOUT}s)...")
+        # Flush so the above print appears immediately even on Windows
+        import sys as _sys
+        try:
+            _sys.stdout.flush()
+        except Exception:
+            pass
+
         # Use a queue + background thread to add inter-chunk timeout capability.
-        # The OpenAI streaming iterator blocks on __next__(), so we can't add a
-        # per-chunk timeout without running the iterator in a separate thread.
+        # CRITICAL FIX: client.chat.completions.create() is moved INSIDE the reader
+        # thread so it never blocks the main thread while waiting for the first byte.
+        # Previously it ran synchronously here, causing up to 300s silent hang when
+        # the NVIDIA API was slow to send the first byte.
         _SENTINEL = object()
         chunk_queue = queue.Queue()
-        
+
         def _reader():
-            """Background thread that reads from the stream and pushes to queue."""
+            """Background thread: creates the stream AND reads chunks, pushes to queue."""
             try:
+                stream = client.chat.completions.create(**kwargs)
                 for chunk in stream:
                     chunk_queue.put(chunk)
                 chunk_queue.put(_SENTINEL)  # Signal normal completion
             except Exception as exc:
                 chunk_queue.put(exc)  # Signal error
-        
+
         reader_thread = threading.Thread(target=_reader, daemon=True)
         reader_thread.start()
-        
+
         chunk_count = 0
         total_chars = 0
         stream_start = _time.monotonic()
         timed_out = False
-        
-        while True:
-            # Check overall deadline
-            elapsed = _time.monotonic() - stream_start
-            if elapsed > STREAM_TOTAL_TIMEOUT:
-                print(f"[AI] ⚠ Stream total timeout ({STREAM_TOTAL_TIMEOUT}s) reached after {chunk_count} chunks, {total_chars} chars. Terminating stream.")
-                timed_out = True
-                break
-            
-            try:
-                item = chunk_queue.get(timeout=STREAM_CHUNK_TIMEOUT)
-            except queue.Empty:
-                # No chunk arrived within STREAM_CHUNK_TIMEOUT seconds
-                print(f"[AI] ⚠ Stream stalled — no chunk received in {STREAM_CHUNK_TIMEOUT}s after {chunk_count} chunks, {total_chars} chars. Terminating stream.")
-                timed_out = True
-                break
-            
-            # Check for sentinel (normal end) or exception
-            if item is _SENTINEL:
-                break
-            if isinstance(item, Exception):
-                print(f"[AI] Stream reader error: {item}")
-                break
-            
-            # Process the chunk
-            chunk = item
-            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                text = chunk.choices[0].delta.content
-                chunk_count += 1
-                total_chars += len(text)
-                # Print progress every 50 chunks
-                if chunk_count % 50 == 0:
-                    print(f"[AI] Streaming: {chunk_count} chunks, {total_chars} chars received...")
-                yield text
-        
+
+        # Wrap the chunk-reading loop with _WaitingTimer so the user sees
+        # "[WAIT] still working... Xm Ys elapsed" every 10s instead of silence.
+        with _WaitingTimer(label=f"{provider_name}/{model}", interval=10.0):
+            while True:
+                # Check overall deadline
+                elapsed = _time.monotonic() - stream_start
+                if elapsed > STREAM_TOTAL_TIMEOUT:
+                    print(f"\n[AI] ⚠ Stream total timeout ({STREAM_TOTAL_TIMEOUT}s) reached after {chunk_count} chunks, {total_chars} chars. Terminating stream.")
+                    timed_out = True
+                    break
+
+                try:
+                    wait_timeout = FIRST_CHUNK_TIMEOUT if chunk_count == 0 else STREAM_CHUNK_TIMEOUT
+                    item = chunk_queue.get(timeout=wait_timeout)
+                except queue.Empty:
+                    # No chunk arrived within STREAM_CHUNK_TIMEOUT seconds
+                    waited = FIRST_CHUNK_TIMEOUT if chunk_count == 0 else STREAM_CHUNK_TIMEOUT
+                    print(f"\n[AI] ? Stream stalled ? no chunk received in {waited}s after {chunk_count} chunks, {total_chars} chars. Terminating stream.")
+                    timed_out = True
+                    break
+
+                # Check for sentinel (normal end) or exception
+                if item is _SENTINEL:
+                    break
+                if isinstance(item, Exception):
+                    print(f"\n[AI] Stream reader error: {item}")
+                    raise item  # Re-raise the exception to trigger fallback
+
+                # Process the chunk
+                chunk = item
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    text = chunk.choices[0].delta.content
+                    chunk_count += 1
+                    total_chars += len(text)
+                    # Print progress every 50 chunks
+                    if chunk_count % 50 == 0:
+                        print(f"[AI] Streaming: {chunk_count} chunks, {total_chars} chars received...")
+                    yield text
+
         elapsed = _time.monotonic() - stream_start
         if timed_out:
             print(f"[AI] Stream terminated (timeout): {chunk_count} chunks, {total_chars} total chars in {elapsed:.1f}s")
-            # Try to close the underlying stream to free resources
-            try:
-                stream.close()
-            except Exception:
-                pass
+            # Raise exception if stream timed out with no content - triggers fallback to non-streaming
+            if chunk_count == 0:
+                raise RuntimeError(f"Streaming timeout: No chunks received from {provider_name} within {FIRST_CHUNK_TIMEOUT}s")
         else:
             print(f"[AI] Stream complete: {chunk_count} chunks, {total_chars} total chars in {elapsed:.1f}s")
+            # Also raise if stream completed normally but with no content
+            if chunk_count == 0:
+                raise RuntimeError(f"Streaming failed: No content received from {provider_name}")
     
     def _call_anthropic(
         self,
@@ -1346,37 +1369,94 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         max_tokens: int,
         temperature: float,
         timeout: Optional[int] = None,
-        history: Optional[List[Dict[str, str]]] = None
+        history: Optional[List[Dict[str, str]]] = None,
+        use_streaming: bool = True
     ) -> Dict[str, Any]:
-        """Call Anthropic Claude API with timeout support"""
+        """Call Anthropic Claude API with streaming and timeout support"""
         client = self.clients.get("anthropic")
+        total_chars = len(system_prompt) + len(user_message)
+        print(f"[AI] Anthropic request: model={model}, streaming={use_streaming}")
+        
         try:
             messages = history.copy() if history else []
             messages.append({"role": "user", "content": user_message})
             
-            message = client.messages.create(
-                model=model,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                system=system_prompt,
-                messages=messages
-            )
+            anthropic_start = time.time()
             
-            # Extract text content
-            content = ""
-            for block in message.content:
-                if hasattr(block, 'text'):
-                    content += block.text
-            
-            return {
-                "content": content,
-                "model": message.model,
-                "finish_reason": message.stop_reason,
-                "usage": {
-                    "input_tokens": message.usage.input_tokens,
-                    "output_tokens": message.usage.output_tokens
+            if use_streaming:
+                # STREAMING MODE: Show AI response as it generates
+                print(f"\n{'='*60}")
+                print(f"[AI RESPONSE - {model}]")
+                print(f"{'='*60}")
+                
+                content_chunks = []
+                input_tokens = 0
+                output_tokens = 0
+                
+                with client.messages.stream(
+                    model=model,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    system=system_prompt,
+                    messages=messages
+                ) as stream:
+                    for text in stream.text_stream:
+                        content_chunks.append(text)
+                        print(text, end="", flush=True)
+                    
+                    # Get final message for usage stats
+                    final_message = stream.get_final_message()
+                    if final_message and final_message.usage:
+                        input_tokens = final_message.usage.input_tokens
+                        output_tokens = final_message.usage.output_tokens
+                
+                content = "".join(content_chunks)
+                print(f"\n{'='*60}")
+                print(f"[END RESPONSE - {len(content)} chars]")
+                print(f"{'='*60}\n")
+                
+                duration = time.time() - anthropic_start
+                print(f"[AI] Anthropic streaming response in {duration:.1f}s")
+                
+                if output_tokens == 0:
+                    output_tokens = len(content) // 4
+                if input_tokens == 0:
+                    input_tokens = total_chars // 4
+                
+                return {
+                    "content": content,
+                    "model": model,
+                    "finish_reason": "end_turn",
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens
+                    }
                 }
-            }
+            else:
+                # NON-STREAMING MODE
+                message = client.messages.create(
+                    model=model,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    system=system_prompt,
+                    messages=messages
+                )
+                
+                # Extract text content
+                content = ""
+                for block in message.content:
+                    if hasattr(block, 'text'):
+                        content += block.text
+                
+                return {
+                    "content": content,
+                    "model": message.model,
+                    "finish_reason": message.stop_reason,
+                    "usage": {
+                        "input_tokens": message.usage.input_tokens,
+                        "output_tokens": message.usage.output_tokens
+                    }
+                }
         except Exception as e:
             raise RuntimeError(f"Anthropic API call failed: {str(e)}")
     
@@ -1388,43 +1468,93 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         max_tokens: int,
         temperature: float,
         timeout: Optional[int] = None,
-        history: Optional[List[Dict[str, str]]] = None
+        history: Optional[List[Dict[str, str]]] = None,
+        use_streaming: bool = True
     ) -> Dict[str, Any]:
-        """Call OpenAI API with timeout support"""
+        """Call OpenAI API with streaming and timeout support"""
         client = self.clients.get("openai")
+        total_chars = len(system_prompt) + len(user_message)
+        
         try:
             # Map Claude model names to OpenAI equivalents if needed
             openai_model = model
             if "claude" in model.lower():
                 openai_model = "gpt-4-turbo-preview"
             
+            print(f"[AI] OpenAI request: model={openai_model}, streaming={use_streaming}")
+            
             messages = [{"role": "system", "content": system_prompt}]
             if history:
                 messages.extend(history)
             messages.append({"role": "user", "content": user_message})
             
-            # OpenAI supports timeout parameter
+            # Build request parameters
             kwargs = {
                 "model": openai_model,
                 "max_tokens": max_tokens,
                 "temperature": temperature,
-                "messages": messages
+                "messages": messages,
+                "stream": use_streaming
             }
             
             if timeout is not None:
                 kwargs["timeout"] = timeout
             
-            response = client.chat.completions.create(**kwargs)
+            openai_start = time.time()
             
-            return {
-                "content": response.choices[0].message.content,
-                "model": response.model,
-                "finish_reason": response.choices[0].finish_reason,
-                "usage": {
-                    "input_tokens": response.usage.prompt_tokens,
-                    "output_tokens": response.usage.completion_tokens
+            if use_streaming:
+                # STREAMING MODE: Show AI response as it generates
+                stream = client.chat.completions.create(**kwargs)
+                content_chunks = []
+                finish_reason = None
+                model_name = openai_model
+                
+                print(f"\n{'='*60}")
+                print(f"[AI RESPONSE - {openai_model}]")
+                print(f"{'='*60}")
+                for chunk in stream:
+                    if chunk.choices and len(chunk.choices) > 0:
+                        delta = chunk.choices[0].delta
+                        if delta and delta.content:
+                            content_chunks.append(delta.content)
+                            print(delta.content, end="", flush=True)
+                        
+                        if chunk.choices[0].finish_reason:
+                            finish_reason = chunk.choices[0].finish_reason
+                    
+                    if hasattr(chunk, 'model') and chunk.model:
+                        model_name = chunk.model
+                
+                content = "".join(content_chunks)
+                print(f"\n{'='*60}")
+                print(f"[END RESPONSE - {len(content)} chars]")
+                print(f"{'='*60}\n")
+                
+                duration = time.time() - openai_start
+                print(f"[AI] OpenAI streaming response in {duration:.1f}s")
+                
+                return {
+                    "content": content,
+                    "model": model_name,
+                    "finish_reason": finish_reason,
+                    "usage": {
+                        "input_tokens": total_chars // 4,
+                        "output_tokens": len(content) // 4
+                    }
                 }
-            }
+            else:
+                # NON-STREAMING MODE
+                response = client.chat.completions.create(**kwargs)
+                
+                return {
+                    "content": response.choices[0].message.content,
+                    "model": response.model,
+                    "finish_reason": response.choices[0].finish_reason,
+                    "usage": {
+                        "input_tokens": response.usage.prompt_tokens,
+                        "output_tokens": response.usage.completion_tokens
+                    }
+                }
         except Exception as e:
             raise RuntimeError(f"OpenAI API call failed: {str(e)}")
     
@@ -1437,9 +1567,10 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         temperature: float,
         agent_name: Optional[str] = None,
         timeout: Optional[int] = None,
-        history: Optional[List[Dict[str, str]]] = None
+        history: Optional[List[Dict[str, str]]] = None,
+        use_streaming: bool = True
     ) -> Dict[str, Any]:
-        """Call OpenRouter API (OpenAI-compatible) with timeout support"""
+        """Call OpenRouter API (OpenAI-compatible) with streaming and timeout support"""
         # Get the appropriate API key for this agent (takes precedence)
         # If no agent_name provided, fall back to model-based mapping
         if agent_name and agent_name in self.agent_keys:
@@ -1460,6 +1591,9 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                 base_url="https://openrouter.ai/api/v1"
             )
             
+            total_chars = len(system_prompt) + len(user_message)
+            print(f"[AI] OpenRouter request: model={model}, max_tokens={max_tokens}, streaming={use_streaming}")
+            
             # Build request parameters
             kwargs = {
                 "model": model,
@@ -1468,13 +1602,70 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message}
-                ]
+                ],
+                "stream": use_streaming
             }
             
             if timeout is not None:
                 kwargs["timeout"] = timeout
             
-            response = client.chat.completions.create(**kwargs)
+            openrouter_start = time.time()
+            
+            if use_streaming:
+                # STREAMING MODE: Show AI response as it generates
+                stream = client.chat.completions.create(**kwargs)
+                content_chunks = []
+                finish_reason = None
+                input_tokens = 0
+                output_tokens = 0
+                model_name = model
+                
+                print(f"\n{'='*60}")
+                print(f"[AI RESPONSE - {model}]")
+                print(f"{'='*60}")
+                for chunk in stream:
+                    if chunk.choices and len(chunk.choices) > 0:
+                        delta = chunk.choices[0].delta
+                        if delta and delta.content:
+                            content_chunks.append(delta.content)
+                            # Print each token as it arrives (real-time streaming)
+                            print(delta.content, end="", flush=True)
+                        
+                        if chunk.choices[0].finish_reason:
+                            finish_reason = chunk.choices[0].finish_reason
+                    
+                    if hasattr(chunk, 'usage') and chunk.usage:
+                        input_tokens = chunk.usage.prompt_tokens if hasattr(chunk.usage, 'prompt_tokens') else 0
+                        output_tokens = chunk.usage.completion_tokens if hasattr(chunk.usage, 'completion_tokens') else 0
+                    
+                    if hasattr(chunk, 'model') and chunk.model:
+                        model_name = chunk.model
+                
+                content = "".join(content_chunks)
+                print(f"\n{'='*60}")
+                print(f"[END RESPONSE - {len(content)} chars]")
+                print(f"{'='*60}\n")
+                
+                duration = time.time() - openrouter_start
+                print(f"[AI] OpenRouter streaming response in {duration:.1f}s")
+                
+                if output_tokens == 0:
+                    output_tokens = len(content) // 4
+                if input_tokens == 0:
+                    input_tokens = total_chars // 4
+                
+                return {
+                    "content": content,
+                    "model": model_name,
+                    "finish_reason": finish_reason,
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens
+                    }
+                }
+            else:
+                # NON-STREAMING MODE
+                response = client.chat.completions.create(**kwargs)
             
             # Check if response is valid
             if response is None:
@@ -1664,13 +1855,22 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         temperature: float,
         timeout: Optional[int] = None,
         history: Optional[List[Dict[str, str]]] = None,
-        key_index: Optional[int] = None
+        key_index: Optional[int] = None,
+        use_streaming: bool = True
     ) -> Dict[str, Any]:
-        """Call NVIDIA API (OpenAI-compatible) with timeout support and explicit/round-robin key selection
+        """Call NVIDIA API (OpenAI-compatible) with timeout support and progress display.
         
         Args:
             key_index: Optional explicit key index (0-based). Use 0 for backend, 1 for frontend.
+            use_streaming: Whether to use streaming mode. Note that inline streaming is
+                disabled by default on Windows because print(flush=True) throws [Errno 22]
+                when Rich has replaced sys.stdout. Use call_model_streaming() for real
+                streaming with proper threading.
         """
+        # For direct calls, respect the use_streaming parameter
+        # Streaming for live file display goes through call_model_streaming() which is properly threaded
+        if use_streaming:
+            print("[AI] Streaming enabled for _call_nvidia - tokens will appear in real-time")
         # Use explicit or round-robin client selection for parallel execution
         client = self._get_nvidia_client(key_index=key_index)
         
@@ -1691,7 +1891,8 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                 "max_tokens": max_tokens,
                 "temperature": temperature,
                 "top_p": 1.0,  # Changed to 1.0 for GLM-5
-                "messages": messages
+                "messages": messages,
+                "stream": use_streaming  # Enable streaming for faster perceived response
             }
             
             # NOTE: Thinking mode DISABLED for GLM-5 because it generates internal
@@ -1711,51 +1912,110 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
             effective_timeout = max(timeout, 300.0) if timeout else 300.0
             kwargs["timeout"] = effective_timeout
             
-            print(f"[AI] Calling NVIDIA API (timeout: {effective_timeout}s)...")
+            print(f"[AI] Calling NVIDIA API (timeout: {effective_timeout}s, streaming={use_streaming})...")
             nvidia_api_start = time.time()
-            with _WaitingTimer(label=f"NVIDIA {model}", interval=10.0):
-                response = client.chat.completions.create(**kwargs)
-            nvidia_api_duration = time.time() - nvidia_api_start
-            print(f"[AI] NVIDIA API response received in {nvidia_api_duration:.1f}s ({nvidia_api_duration/60:.1f} min)")
             
-            # Check if response is valid
-            if response is None:
-                raise RuntimeError(f"NVIDIA API returned None response for model: {model}")
-            
-            if not hasattr(response, 'choices') or response.choices is None:
-                raise RuntimeError(f"NVIDIA API response missing 'choices' for model: {model}")
-            
-            if len(response.choices) == 0:
-                raise RuntimeError(f"NVIDIA API returned empty choices for model: {model}")
-            
-            if not hasattr(response.choices[0], 'message') or response.choices[0].message is None:
-                raise RuntimeError(f"NVIDIA API response missing 'message' for model: {model}")
-            
-            content = response.choices[0].message.content
-            
-            # Handle "thinking" models like z-ai/glm4.7 that return reasoning_content instead of content
-            if content is None:
-                # Check for reasoning_content (used by thinking models)
-                if hasattr(response.choices[0].message, 'reasoning_content') and response.choices[0].message.reasoning_content:
-                    content = response.choices[0].message.reasoning_content
-                    print(f"[AI] NVIDIA using reasoning_content (thinking model): {len(content)} characters")
-                else:
-                    raise RuntimeError(f"NVIDIA API response missing 'content' for model: {model}")
-            
-            print(f"[AI] NVIDIA response content length: {len(content)} characters")
-            
-            finish_reason = response.choices[0].finish_reason if response.choices else None
-            print(f"[AI] NVIDIA DEBUG: finish_reason='{finish_reason}', completion_tokens={response.usage.completion_tokens if response.usage else 0}, max_tokens={max_tokens}")
-            
-            return {
-                "content": content,
-                "model": response.model,
-                "finish_reason": finish_reason,
-                "usage": {
-                    "input_tokens": response.usage.prompt_tokens if response.usage else 0,
-                    "output_tokens": response.usage.completion_tokens if response.usage else 0
+            if use_streaming:
+                # STREAMING MODE: Show tokens as they arrive (like Kilo Code and other tools)
+                stream = client.chat.completions.create(**kwargs)
+                content_chunks = []
+                finish_reason = None
+                input_tokens = 0
+                output_tokens = 0
+                model_name = model
+                
+                print(f"\n{'='*60}")
+                print(f"[AI RESPONSE - {model}]")
+                print(f"{'='*60}")
+                for chunk in stream:
+                    if chunk.choices and len(chunk.choices) > 0:
+                        delta = chunk.choices[0].delta
+                        if delta and delta.content:
+                            content_chunks.append(delta.content)
+                            # Print each token/chunk as it arrives (real-time streaming visible to user)
+                            print(delta.content, end="", flush=True)
+                        
+                        # Capture finish reason from the last chunk
+                        if chunk.choices[0].finish_reason:
+                            finish_reason = chunk.choices[0].finish_reason
+                    
+                    # Capture usage from the last chunk if available
+                    if hasattr(chunk, 'usage') and chunk.usage:
+                        input_tokens = chunk.usage.prompt_tokens if hasattr(chunk.usage, 'prompt_tokens') else 0
+                        output_tokens = chunk.usage.completion_tokens if hasattr(chunk.usage, 'completion_tokens') else 0
+                    
+                    # Capture model name
+                    if hasattr(chunk, 'model') and chunk.model:
+                        model_name = chunk.model
+                
+                content = "".join(content_chunks)
+                print(f"\n{'='*60}")
+                print(f"[END RESPONSE - {len(content)} chars]")
+                print(f"{'='*60}\n")
+                
+                nvidia_api_duration = time.time() - nvidia_api_start
+                print(f"[AI] NVIDIA streaming response received in {nvidia_api_duration:.1f}s ({nvidia_api_duration/60:.1f} min)")
+                
+                # Estimate tokens if not provided in stream
+                if output_tokens == 0:
+                    output_tokens = len(content) // 4
+                if input_tokens == 0:
+                    input_tokens = total_chars // 4
+                
+                return {
+                    "content": content,
+                    "model": model_name,
+                    "finish_reason": finish_reason,
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens
+                    }
                 }
-            }
+            else:
+                # NON-STREAMING MODE: Wait for full response
+                with _WaitingTimer(label=f"NVIDIA {model}", interval=10.0):
+                    response = client.chat.completions.create(**kwargs)
+                nvidia_api_duration = time.time() - nvidia_api_start
+                print(f"[AI] NVIDIA API response received in {nvidia_api_duration:.1f}s ({nvidia_api_duration/60:.1f} min)")
+                
+                # Check if response is valid
+                if response is None:
+                    raise RuntimeError(f"NVIDIA API returned None response for model: {model}")
+                
+                if not hasattr(response, 'choices') or response.choices is None:
+                    raise RuntimeError(f"NVIDIA API response missing 'choices' for model: {model}")
+                
+                if len(response.choices) == 0:
+                    raise RuntimeError(f"NVIDIA API returned empty choices for model: {model}")
+                
+                if not hasattr(response.choices[0], 'message') or response.choices[0].message is None:
+                    raise RuntimeError(f"NVIDIA API response missing 'message' for model: {model}")
+                
+                content = response.choices[0].message.content
+                
+                # Handle "thinking" models like z-ai/glm4.7 that return reasoning_content instead of content
+                if content is None:
+                    # Check for reasoning_content (used by thinking models)
+                    if hasattr(response.choices[0].message, 'reasoning_content') and response.choices[0].message.reasoning_content:
+                        content = response.choices[0].message.reasoning_content
+                        print(f"[AI] NVIDIA using reasoning_content (thinking model): {len(content)} characters")
+                    else:
+                        raise RuntimeError(f"NVIDIA API response missing 'content' for model: {model}")
+                
+                print(f"[AI] NVIDIA response content length: {len(content)} characters")
+                
+                finish_reason = response.choices[0].finish_reason if response.choices else None
+                print(f"[AI] NVIDIA DEBUG: finish_reason='{finish_reason}', completion_tokens={response.usage.completion_tokens if response.usage else 0}, max_tokens={max_tokens}")
+                
+                return {
+                    "content": content,
+                    "model": response.model,
+                    "finish_reason": finish_reason,
+                    "usage": {
+                        "input_tokens": response.usage.prompt_tokens if response.usage else 0,
+                        "output_tokens": response.usage.completion_tokens if response.usage else 0
+                    }
+                }
         except Exception as e:
             import traceback
             error_details = f"{str(e)}\n\nTraceback:\n{traceback.format_exc()}"
@@ -1775,9 +2035,10 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         max_tokens: int,
         temperature: float,
         timeout: Optional[int] = None,
-        history: Optional[List[Dict[str, str]]] = None
+        history: Optional[List[Dict[str, str]]] = None,
+        use_streaming: bool = True
     ) -> Dict[str, Any]:
-        """Call Modal API (OpenAI-compatible) with timeout support"""
+        """Call Modal API (OpenAI-compatible) with streaming and timeout support"""
         client = self.clients.get("modal")
         if client is None:
             raise RuntimeError("Modal client not initialized. Check MODAL_API_KEY in .env")
@@ -1789,7 +2050,7 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         # Log context size for debugging
         total_chars = len(system_prompt) + len(user_message)
         estimated_tokens = total_chars // 4
-        print(f"[AI] Modal request size: {total_chars} chars (~{estimated_tokens} tokens)")
+        print(f"[AI] Modal request: model={model}, size={total_chars} chars (~{estimated_tokens} tokens), streaming={use_streaming}")
         
         try:
             # Build request parameters
@@ -1800,13 +2061,70 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message}
-                ]
+                ],
+                "stream": use_streaming
             }
             
             if timeout is not None:
                 kwargs["timeout"] = timeout
             
-            response = client.chat.completions.create(**kwargs)
+            modal_start = time.time()
+            
+            if use_streaming:
+                # STREAMING MODE: Show AI response as it generates
+                stream = client.chat.completions.create(**kwargs)
+                content_chunks = []
+                finish_reason = None
+                input_tokens = 0
+                output_tokens = 0
+                model_name = model
+                
+                print(f"\n{'='*60}")
+                print(f"[AI RESPONSE - {model}]")
+                print(f"{'='*60}")
+                for chunk in stream:
+                    if chunk.choices and len(chunk.choices) > 0:
+                        delta = chunk.choices[0].delta
+                        if delta and delta.content:
+                            content_chunks.append(delta.content)
+                            # Print each token as it arrives (real-time streaming)
+                            print(delta.content, end="", flush=True)
+                        
+                        if chunk.choices[0].finish_reason:
+                            finish_reason = chunk.choices[0].finish_reason
+                    
+                    if hasattr(chunk, 'usage') and chunk.usage:
+                        input_tokens = chunk.usage.prompt_tokens if hasattr(chunk.usage, 'prompt_tokens') else 0
+                        output_tokens = chunk.usage.completion_tokens if hasattr(chunk.usage, 'completion_tokens') else 0
+                    
+                    if hasattr(chunk, 'model') and chunk.model:
+                        model_name = chunk.model
+                
+                content = "".join(content_chunks)
+                print(f"\n{'='*60}")
+                print(f"[END RESPONSE - {len(content)} chars]")
+                print(f"{'='*60}\n")
+                
+                duration = time.time() - modal_start
+                print(f"[AI] Modal streaming response in {duration:.1f}s")
+                
+                if output_tokens == 0:
+                    output_tokens = len(content) // 4
+                if input_tokens == 0:
+                    input_tokens = total_chars // 4
+                
+                return {
+                    "content": content,
+                    "model": model_name,
+                    "finish_reason": finish_reason,
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens
+                    }
+                }
+            else:
+                # NON-STREAMING MODE
+                response = client.chat.completions.create(**kwargs)
             
             # Check if response is valid
             if response is None:

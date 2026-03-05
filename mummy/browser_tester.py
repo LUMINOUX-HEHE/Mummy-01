@@ -33,8 +33,8 @@ class BrowserTester:
                  backend_url: str = "http://localhost:3000", headless: bool = False,
                  slow_mo: int = 300):
         self.project_root = project_root
-        self.frontend_url = frontend_url.rstrip('/')
-        self.backend_url = backend_url.rstrip('/')
+        self.frontend_url = (frontend_url or "http://localhost:5173").rstrip('/')
+        self.backend_url = (backend_url or "http://localhost:3000").rstrip('/')
         self.headless = headless
         self.slow_mo = slow_mo
         self.screenshots_dir = project_root / ".artifacts" / "testing" / "screenshots"
@@ -77,7 +77,14 @@ class BrowserTester:
             self._browser = self._playwright.chromium.launch(
                 headless=self.headless,
                 slow_mo=self.slow_mo,
-                args=['--start-maximized', '--disable-blink-features=AutomationControlled']
+                args=[
+                    '--start-maximized',
+                    '--disable-blink-features=AutomationControlled',
+                    '--no-first-run',
+                    '--no-default-browser-check',
+                    '--disable-infobars',
+                    '--window-size=1920,1080',
+                ]
             )
         except Exception as e:
             print(f"[BROWSER] Chromium launch failed: {e}, trying install...")
@@ -85,7 +92,8 @@ class BrowserTester:
                 import subprocess
                 subprocess.run(["playwright", "install", "chromium"], check=True, timeout=120)
                 self._browser = self._playwright.chromium.launch(
-                    headless=self.headless, slow_mo=self.slow_mo
+                    headless=self.headless, slow_mo=self.slow_mo,
+                    args=['--start-maximized', '--disable-blink-features=AutomationControlled']
                 )
             except Exception as e2:
                 print(f"[BROWSER] Cannot launch browser: {e2}")
@@ -94,8 +102,12 @@ class BrowserTester:
                 return False
 
         self._context = self._browser.new_context(
-            viewport={"width": 1440, "height": 900},
-            ignore_https_errors=True
+            viewport={"width": 1920, "height": 1080},
+            ignore_https_errors=True,
+            has_touch=False,
+            java_script_enabled=True,
+            # Record a HAR file for performance/network analysis
+            record_har_path=str(self.screenshots_dir / "network.har") if not self.headless else None,
         )
         self._page = self._context.new_page()
 
@@ -125,8 +137,150 @@ class BrowserTester:
         """)
 
         self._setup_listeners()
-        print("[BROWSER] Browser launched with F12-level error capture.")
+        self._inject_testing_mode_ui()
+        print("[BROWSER] Browser launched with F12-level error capture + testing mode overlay.")
         return True
+
+    def _inject_testing_mode_ui(self):
+        """
+        Inject testing-mode UI into EVERY page via context-level init script:
+
+        1. Light violet glowing border around the entire viewport — user instantly
+           knows this browser is owned by the testing agent.
+        2. Fixed top banner: "MUMMY TESTING AGENT ACTIVE — DO NOT INTERACT"
+        3. Transparent pointer-events overlay — intercepts user clicks/keyboard
+           and shows a warning shake animation instead of letting clicks through.
+           Playwright's CDP-based click() bypasses this overlay via force mode.
+
+        This fires before ANY page JavaScript, on every navigation.
+        """
+        try:
+            self._context.add_init_script("""
+(function() {
+    'use strict';
+
+    // ── Run as soon as <body> is available ─────────────────────────────
+    function injectTestingUI() {
+        if (document.getElementById('__mummy_style__')) return; // already injected
+
+        // ── 1. VIOLET BORDER + GLOW (on <html>) ──────────────────────
+        const style = document.createElement('style');
+        style.id = '__mummy_style__';
+        style.textContent = `
+            html {
+                outline: 5px solid rgba(139, 92, 246, 0.85) !important;
+                outline-offset: -5px !important;
+                box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.35),
+                            0 0 28px rgba(139, 92, 246, 0.25) !important;
+            }
+            @keyframes __mummy_shake__ {
+                0%,100%{transform:translateX(0)}
+                20%{transform:translateX(-6px)}
+                40%{transform:translateX(6px)}
+                60%{transform:translateX(-4px)}
+                80%{transform:translateX(4px)}
+            }
+            #__mummy_banner__ {
+                position: fixed !important;
+                top: 0 !important; left: 0 !important; right: 0 !important;
+                z-index: 2147483647 !important;
+                background: linear-gradient(90deg,
+                    rgba(91,33,182,0.96) 0%,
+                    rgba(124,58,237,0.96) 40%,
+                    rgba(139,92,246,0.96) 60%,
+                    rgba(91,33,182,0.96) 100%) !important;
+                color: #f5f3ff !important;
+                font: 600 11px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+                letter-spacing: 0.1em !important;
+                text-align: center !important;
+                padding: 7px 16px !important;
+                pointer-events: none !important;
+                user-select: none !important;
+                box-shadow: 0 2px 16px rgba(109,40,217,0.55) !important;
+                text-transform: uppercase !important;
+            }
+            /* Visual-only overlay — pointer-events:none so Playwright automation
+               clicks still reach the underlying elements correctly. */
+            #__mummy_cursor_overlay__ {
+                position: fixed !important;
+                inset: 0 !important;
+                z-index: 2147483644 !important;
+                background: transparent !important;
+                cursor: not-allowed !important;
+                pointer-events: none !important;
+            }
+            #__mummy_warn__ {
+                position: fixed !important;
+                bottom: 24px !important; left: 50% !important;
+                transform: translateX(-50%) translateY(80px) !important;
+                z-index: 2147483647 !important;
+                background: rgba(91,33,182,0.93) !important;
+                color: #f5f3ff !important;
+                font: 600 13px -apple-system,sans-serif !important;
+                padding: 10px 22px !important;
+                border-radius: 8px !important;
+                box-shadow: 0 4px 20px rgba(0,0,0,0.4) !important;
+                pointer-events: none !important;
+                user-select: none !important;
+                white-space: nowrap !important;
+                transition: transform 0.25s cubic-bezier(.34,1.56,.64,1) !important;
+            }
+            #__mummy_warn__.visible {
+                transform: translateX(-50%) translateY(0) !important;
+            }
+        `;
+        document.head.appendChild(style);
+
+        // ── 2. TOP BANNER (pointer-events:none — doesn't block automation) ──
+        const banner = document.createElement('div');
+        banner.id = '__mummy_banner__';
+        banner.innerHTML = '🔮&nbsp;&nbsp;MUMMY TESTING AGENT ACTIVE&nbsp;&nbsp;—&nbsp;&nbsp;DO NOT INTERACT WITH THIS BROWSER&nbsp;&nbsp;🔮';
+        document.body.insertBefore(banner, document.body.firstChild);
+
+        // ── 3. NOT-ALLOWED CURSOR overlay (visual only, no pointer blocking) ─
+        const cursorOverlay = document.createElement('div');
+        cursorOverlay.id = '__mummy_cursor_overlay__';
+        document.body.appendChild(cursorOverlay);
+
+        // ── 4. SLIDE-UP WARNING TOAST ─────────────────────────────────
+        const warn = document.createElement('div');
+        warn.id = '__mummy_warn__';
+        warn.textContent = '⛔  Testing agent is controlling this browser. Please wait.';
+        document.body.appendChild(warn);
+
+        let warnTimer = null;
+        function showWarn() {
+            warn.classList.add('visible');
+            clearTimeout(warnTimer);
+            warnTimer = setTimeout(() => warn.classList.remove('visible'), 2500);
+        }
+
+        // Block KEYBOARD input from the human (capture phase).
+        // Playwright's CDP synthetic key events also fire here, but Playwright
+        // does NOT use keyboard input during its page testing — it uses clicks
+        // and evaluate() — so this is safe.
+        window.addEventListener('keydown', function(e) {
+            // Allow F-keys and browser shortcuts (user may legitimately use F12)
+            if (e.key.startsWith('F') || e.ctrlKey || e.metaKey || e.altKey) return;
+            showWarn();
+        }, true);
+
+        // On mouse movement over the page, switch cursor to not-allowed
+        // (visually), but do NOT preventDefault — automation still works.
+        document.addEventListener('mousemove', function() {
+            document.documentElement.style.cursor = 'not-allowed';
+        }, { passive: true });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', injectTestingUI);
+    } else {
+        injectTestingUI();
+    }
+})();
+""")
+        except Exception as e:
+            print(f"[BROWSER] Could not inject testing mode UI: {e}")
 
     def close(self):
         """Close the browser."""
@@ -504,13 +658,11 @@ class BrowserTester:
 
                 # Also try to grab early captured errors from the injected script
                 if self._page:
-                    captured_early = self._page.evaluate("""
-                        () => {
-                            const errs = window.__playwright_captured_errors || [];
-                            window.__playwright_captured_errors = [];
-                            return errs.slice(0, 15);
-                        }
-                    """)
+                    captured_early = self._page.evaluate("""() => {
+                        const errs = window.__playwright_captured_errors || [];
+                        window.__playwright_captured_errors = [];
+                        return errs.slice(0, 15);
+                    }""")
                     if captured_early:
                         for cerr in captured_early:
                             err_msg = cerr.get("message", "")
@@ -896,6 +1048,7 @@ class BrowserTester:
         """Scroll page smoothly so user sees content loading."""
         try:
             self._page.evaluate("""async () => {
+                if (!document.body) return;
                 const delay = ms => new Promise(r => setTimeout(r, ms));
                 const height = document.body.scrollHeight;
                 const step = Math.max(300, Math.floor(height / 5));

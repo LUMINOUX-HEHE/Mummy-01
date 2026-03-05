@@ -2666,56 +2666,53 @@ def detect_backend_scope(user_prompt: str) -> Dict[str, bool]:
         Dict with needs_backend, needs_database flags
     """
     prompt_lower = user_prompt.lower()
-    
-    needs_backend = True
-    needs_database = True
-    
-    # Check for explicit frontend-only requests
-    frontend_only_keywords = [
-        'frontend-only', 'frontend only', 'front-end only', 'front-end-only',
-        'ui only', 'interface only', 'landing page', 'static page',
-        'just frontend', 'just front-end', 'only frontend', 'only front-end',
-        'no backend', 'no back-end', 'without backend', 'without back-end',
-        'no backend required', 'static site', 'static website', 'static pages',
-        'html and css', 'html, css', 'vanilla javascript', 'pure frontend'
+
+    # ── NEW RULE ────────────────────────────────────────────────────────────
+    # Default = frontend-only. Backend enabled only when the prompt explicitly
+    # mentions backend technology or requests a full-stack / API build.
+    # ────────────────────────────────────────────────────────────────────────
+    needs_backend = False
+    needs_database = False
+
+    # Keywords that signal a backend is required
+    backend_trigger_keywords = [
+        'backend', 'back-end', 'back end',
+        'full stack', 'full-stack', 'fullstack',
+        'rest api', 'restful api', 'graphql', 'api server', 'api backend',
+        'server side', 'server-side', 'serverside',
+        'nestjs', 'nest.js', 'nest js',
+        'express', 'expressjs', 'express.js',
+        'django', 'flask', 'fastapi', 'fast api',
+        'spring boot', 'springboot', 'spring framework',
+        'ruby on rails', 'rails api',
+        'laravel', 'symfony',
+        'postgresql', 'postgres', 'mysql', 'mongodb', 'prisma orm',
+        'sqlite', 'redis', 'typeorm',
     ]
-    
-    for keyword in frontend_only_keywords:
-        if keyword in prompt_lower:
-            needs_backend = False
-            needs_database = False
-            print(f"[BACKEND] Frontend-only mode detected (keyword: '{keyword}')")
-            break
-    
-    # Check for explicit backend-only requests
-    backend_only_keywords = [
-        'backend only', 'back-end only', 'api only', 'server only',
-        'just backend', 'just back-end', 'only backend', 'only back-end',
-        'no frontend', 'no front-end', 'without frontend', 'without front-end'
-    ]
-    
-    for keyword in backend_only_keywords:
-        if keyword in prompt_lower:
-            print(f"[BACKEND] Backend-only mode detected (keyword: '{keyword}')")
-            break
-    
-    # Check for database-only requests
-    if 'database only' in prompt_lower or 'db only' in prompt_lower:
-        print("[BACKEND] Database-only mode detected")
-    
-    # Check for explicit full-stack requests
-    full_stack_keywords = [
-        'full stack', 'full-stack', 'fullstack', 'complete app',
-        'complete application', 'end to end', 'end-to-end'
-    ]
-    
-    for keyword in full_stack_keywords:
+
+    for keyword in backend_trigger_keywords:
         if keyword in prompt_lower:
             needs_backend = True
             needs_database = True
-            print(f"[BACKEND] Full-stack mode detected (keyword: '{keyword}')")
+            print(f"[BACKEND] Backend enabled (keyword: '{keyword}')")
             break
-    
+
+    # Override: backend-only (no frontend)
+    backend_only_keywords = [
+        'backend only', 'back-end only', 'api only', 'server only',
+        'just backend', 'just back-end', 'only backend', 'only back-end',
+        'no frontend', 'no front-end', 'without frontend', 'without front-end',
+    ]
+    for keyword in backend_only_keywords:
+        if keyword in prompt_lower:
+            needs_backend = True
+            needs_database = True
+            print(f"[BACKEND] Backend-only mode detected (keyword: '{keyword}')")
+            break
+
+    if not needs_backend:
+        print("[BACKEND] Frontend-only mode: no backend keywords found in prompt.")
+
     return {
         'needs_backend': needs_backend,
         'needs_database': needs_database

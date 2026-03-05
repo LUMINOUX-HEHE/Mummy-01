@@ -415,10 +415,11 @@ class WorkflowManager:
         self._phase_retry_delay = self.config['system'].get('phase_retry_delay', 5)
         
         # Project scope (frontend-only, backend-only, or full-stack)
+        # Default: frontend-only. Backend enabled only when prompt says so.
         self.project_scope = {
-            'needs_backend': True,
+            'needs_backend': False,
             'needs_frontend': True,
-            'needs_database': True
+            'needs_database': False
         }
         self.all_materialized_files = set()  # Track all files generated across workflow
         
@@ -771,11 +772,14 @@ class WorkflowManager:
             self.state = WorkflowState.REQUIREMENT_ANALYSIS
             self._execute_requirements_analysis(user_prompt)
             
-            self.log_state_change(WorkflowState.REQUIREMENT_ANALYSIS, WorkflowState.COMPETITIVE_RESEARCH)
-
-            # Phase 0.5: Competitive Research (FORGE AI)
-            self.state = WorkflowState.COMPETITIVE_RESEARCH
-            self._execute_competitive_research()
+            # Phase 0.5: Competitive Research (FORGE AI) - skippable via config
+            skip_competitive = self.config.get('system', {}).get('skip_competitive_research', False)
+            if skip_competitive:
+                print("[MANAGER] Skipping competitive research (skip_competitive_research=true in config)")
+            else:
+                self.log_state_change(WorkflowState.REQUIREMENT_ANALYSIS, WorkflowState.COMPETITIVE_RESEARCH)
+                self.state = WorkflowState.COMPETITIVE_RESEARCH
+                self._execute_competitive_research()
             
             # Phase 1: Planning
             self._execute_planning(user_prompt)
@@ -789,8 +793,20 @@ class WorkflowManager:
             
             # Phase 3: Design Research (only if frontend is needed)
             if self.project_scope['needs_frontend']:
-                self._execute_design_research()
-            
+                skip_design = self.config.get('system', {}).get('skip_design_research', False)
+                if skip_design:
+                    print("[MANAGER] Skipping design research (skip_design_research=true in config)")
+                    self._create_default_design_system()
+                else:
+                    self._execute_design_research()
+
+            # Phase 3.5: Pre-Coding Dependency Installation
+            # BEFORE writing any code, ensure the runtime tools and global CLIs
+            # required by the detected tech stack are installed on the system.
+            # (Node.js, npm, NestJS CLI, create-vite, Vue CLI, Python packages, etc.)
+            if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
+                self._execute_dependency_installation()
+
             # Phase 4 & 6: Backend and Frontend Coding
             # For full-stack builds, run SEQUENTIALLY: backend first, then frontend, then backend integration
             if self.project_scope['needs_backend'] and self.project_scope['needs_frontend']:
@@ -823,12 +839,24 @@ class WorkflowManager:
             # Frontend missing files -> Frontend Multiphase Regeneration Agent
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
                 self._execute_missing_files_regeneration()
-            
-            # Phase 6.5: Code Validation (NEW - validates generated code before testing)
+
+            # Phase 5.75: Post-Generation Dependency Installation
+            # All code (including package.json / requirements.txt) has now been
+            # generated.  Install the project's own declared dependencies so the
+            # dev servers can start cleanly when the browser tester runs.
+            # (npm install --legacy-peer-deps in frontend/ and backend/)
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
-                self._execute_code_validation()
+                self._execute_post_generation_dep_install()
+
+            # Phase 6.5: Compile-Time Fixer Pass
+            # After missing file generation, the FIXER AGENT (READ/WRITE OPERATION blocks)
+            # scans every generated file for syntax / compile-time errors and fixes them
+            # before the browser tester ever runs.
+            if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
+                self._execute_compile_fixer_pass()
             
-            # Phase 7: Testing & Bug-Fix Loop (only if there's code to test)
+            # Phase 7: Browser Testing + Fixer Loop
+            # Tester runs the app in a real browser.  Any errors → fixer agent → re-test.
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
                 self._execute_testing_loop()
             
@@ -868,61 +896,59 @@ class WorkflowManager:
             Dict with boolean flags for each component and technology stack info
         """
         prompt_lower = user_prompt.lower()
-        
-        # Default to full stack if not specified
-        needs_backend = True
+
+        # ── NEW RULE ────────────────────────────────────────────────────────────
+        # Default = FRONTEND ONLY.
+        # Backend is enabled ONLY when the prompt explicitly mentions backend
+        # technology or requests a full-stack / API build.
+        # ────────────────────────────────────────────────────────────────────────
+        needs_backend = False
         needs_frontend = True
-        needs_database = True
-        
-        # Check for explicit frontend-only requests
-        frontend_only_keywords = [
-            'frontend-only', 'frontend only', 'front-end only', 'front-end-only',
-            'ui only', 'interface only', 'landing page', 'static page',
-            'just frontend', 'just front-end', 'only frontend', 'only front-end',
-            'no backend', 'no back-end', 'without backend', 'without back-end',
-            'no backend required', 'static site', 'static website', 'static pages',
-            'html and css', 'html, css', 'vanilla javascript', 'pure frontend'
+        needs_database = False
+
+        # Keywords that signal a backend is required
+        backend_trigger_keywords = [
+            # Explicit intent
+            'backend', 'back-end', 'back end',
+            'full stack', 'full-stack', 'fullstack',
+            # API / server-side
+            'rest api', 'restful api', 'graphql', 'api server', 'api backend',
+            'server side', 'server-side', 'serverside',
+            # Backend frameworks
+            'nestjs', 'nest.js', 'nest js',
+            'express', 'expressjs', 'express.js',
+            'django', 'flask', 'fastapi', 'fast api',
+            'spring boot', 'springboot', 'spring framework',
+            'ruby on rails', 'rails api',
+            'laravel', 'symfony',
+            # Database (implies a backend is needed)
+            'postgresql', 'postgres', 'mysql', 'mongodb', 'prisma orm',
+            'sqlite', 'redis', 'typeorm',
         ]
-        
-        for keyword in frontend_only_keywords:
+
+        for keyword in backend_trigger_keywords:
             if keyword in prompt_lower:
-                needs_backend = False
-                needs_database = False
-                print(f"[MANAGER] Frontend-only mode detected (keyword: '{keyword}')")
+                needs_backend = True
+                needs_database = True
+                print(f"[MANAGER] Backend enabled (keyword: '{keyword}')")
                 break
-        
-        # Check for explicit backend-only requests
+
+        # Override: backend-only (no frontend)
         backend_only_keywords = [
             'backend only', 'back-end only', 'api only', 'server only',
             'just backend', 'just back-end', 'only backend', 'only back-end',
-            'no frontend', 'no front-end', 'without frontend', 'without front-end'
+            'no frontend', 'no front-end', 'without frontend', 'without front-end',
         ]
-        
         for keyword in backend_only_keywords:
             if keyword in prompt_lower:
                 needs_frontend = False
+                needs_backend = True
+                needs_database = True
                 print(f"[MANAGER] Backend-only mode detected (keyword: '{keyword}')")
                 break
-        
-        # Check for database-only requests
-        if 'database only' in prompt_lower or 'db only' in prompt_lower:
-            needs_backend = False
-            needs_frontend = False
-            print("[MANAGER] Database-only mode detected")
-        
-        # Check for explicit full-stack requests
-        full_stack_keywords = [
-            'full stack', 'full-stack', 'fullstack', 'complete app',
-            'complete application', 'end to end', 'end-to-end'
-        ]
-        
-        for keyword in full_stack_keywords:
-            if keyword in prompt_lower:
-                needs_backend = True
-                needs_frontend = True
-                needs_database = True
-                print(f"[MANAGER] Full-stack mode detected (keyword: '{keyword}')")
-                break
+
+        if not needs_backend:
+            print("[MANAGER] Frontend-only mode: no backend keywords found in prompt.")
         
         # Detect technology stack (CRITICAL for proper code generation)
         tech_stack = self._detect_tech_stack(user_prompt)
@@ -1359,7 +1385,19 @@ class WorkflowManager:
             prompt_with_reqs = user_prompt
             
         # Prepare inputs with Memory injection
-        inputs = {"prompt": prompt_with_reqs}
+        needs_backend = self.project_scope.get('needs_backend', False)
+        needs_frontend = self.project_scope.get('needs_frontend', True)
+        if needs_backend and needs_frontend:
+            scope_hint = "FULL-STACK (backend + frontend required)"
+        elif needs_backend:
+            scope_hint = "BACKEND ONLY (do NOT plan frontend components)"
+        else:
+            scope_hint = "FRONTEND ONLY (do NOT plan any backend, API, or database components)"
+
+        inputs = {
+            "prompt": prompt_with_reqs,
+            "scope": scope_hint,
+        }
         
         # Inject memories if available
         memory_context = self.contextual_memory.get_context_string(user_prompt)
@@ -1720,6 +1758,74 @@ frozen_at: auto
 └── assets/                 # Other resources
 """
     
+    def _create_default_design_system(self):
+        """Create a default design system when design research is skipped"""
+        print("[MANAGER] Creating default design system...")
+        
+        # Determine color scheme based on project name/type
+        project_name = self.project_root.name.lower()
+        
+        # Default professional design system
+        default_design = """# Design Research Document
+
+## Design System
+
+### Colors
+- **Primary**: #3B82F6 (Blue)
+- **Secondary**: #10B981 (Green)
+- **Accent**: #F59E0B (Amber)
+- **Background**: #FFFFFF (Light) / #1F2937 (Dark)
+- **Text**: #1F2937 (Light) / #F9FAFB (Dark)
+- **Error**: #EF4444
+- **Success**: #10B981
+
+### Typography
+- **Headings**: Inter, system-ui, sans-serif
+- **Body**: Inter, system-ui, sans-serif
+- **Monospace**: JetBrains Mono, monospace
+
+### Spacing
+- Base unit: 4px
+- Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96
+
+### Border Radius
+- Small: 4px
+- Medium: 8px
+- Large: 12px
+- Full: 9999px
+
+### Shadows
+- Small: 0 1px 2px rgba(0, 0, 0, 0.05)
+- Medium: 0 4px 6px rgba(0, 0, 0, 0.1)
+- Large: 0 10px 15px rgba(0, 0, 0, 0.1)
+
+## Component Patterns
+- Cards with rounded corners and subtle shadows
+- Buttons with hover/active states
+- Form inputs with focus rings
+- Responsive navigation (hamburger on mobile)
+
+## Accessibility
+- Minimum contrast ratio: 4.5:1
+- Focus indicators on all interactive elements
+- Semantic HTML structure
+- ARIA labels where needed
+
+## Responsive Breakpoints
+- Mobile: < 640px
+- Tablet: 640px - 1024px
+- Desktop: > 1024px
+"""
+        
+        # Write the default design document
+        self.artifact_manager.write_artifact("design/DESIGN_RESEARCH.md", default_design)
+        print("[MANAGER] Default design system created successfully")
+        
+        # Update state
+        self.state = WorkflowState.DESIGN_RESEARCH
+        self.save_checkpoint()
+        self.log_state_change(WorkflowState.DESIGN_RESEARCH, WorkflowState.BACKEND_CODING)
+
     def _execute_design_research(self):
         """Execute design research phase with Resonance contextual intelligence"""
         print("[MANAGER] Executing DESIGN_RESEARCH phase with Resonance...")
@@ -3713,23 +3819,11 @@ export class {feature_name.capitalize()}Module {{}}
                 else:
                     print(f"[MANAGER] Frontend files created ({frontend_framework} structure)")
                 
-                # Perform deep validation (EC-WF-009)
-                validation_errors = self._validate_frontend_code()
-                if validation_errors:
-                    # Try to auto-fix missing UI components before retrying
-                    auto_fixed = self._auto_fix_missing_components(validation_errors)
-                    if auto_fixed:
-                        print(f"[MANAGER] Auto-fixed missing components: {', '.join(auto_fixed)}")
-                        # Re-validate after auto-fix
-                        validation_errors = self._validate_frontend_code()
-                    
-                    if validation_errors:
-                        if attempt < max_retries - 1:
-                            print(f"[MANAGER] Frontend validation failed: {'; '.join(validation_errors)}. Retrying...")
-                            continue
-                        else:
-                            print(f"[MANAGER] WARNING: Frontend validation failed but out of retries: {'; '.join(validation_errors)}")
-                
+                # Perform deep validation — SKIPPED: _validate_frontend_code() silently
+                # rglobs all source files (30-60 s with no output). The Compile-Time
+                # Fixer Pass that runs next does the same job faster and actually fixes errors.
+                print(f"[MANAGER] Frontend files generated successfully ({frontend_framework} structure)")
+
                 # Success - break out of retry loop
                 break
                 
@@ -3745,9 +3839,469 @@ export class {feature_name.capitalize()}Module {{}}
 
         # Generate file report
         self._generate_materialized_files_report()
-        
-        self.log_state_change(WorkflowState.BACKEND_CODING, WorkflowState.FRONTEND_CODING)
-    
+
+        print("\n[MANAGER] ✓ Frontend generation complete!")
+        print("[MANAGER] → Handing off to COMPILE-TIME FIXER PASS → BROWSER TESTING LOOP")
+
+        # Use current state as from_state so this works for both frontend-only
+        # (state = DESIGN_RESEARCH) and full-stack (state = BACKEND_CODING).
+        try:
+            self.log_state_change(self.state, WorkflowState.FRONTEND_CODING)
+        except Exception:
+            self.state = WorkflowState.FRONTEND_CODING
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # COMPILE-TIME FIXER PASS
+    # Runs immediately after missing file generation, before browser testing.
+    # Uses the real FIXER AGENT (OPERATION: EDIT_FILE / WRITE_FILE blocks) to
+    # fix every compile-time / syntax error across all generated project files.
+    # ─────────────────────────────────────────────────────────────────────────
+    # =========================================================================
+    # DEPENDENCY INSTALLATION PHASES
+    # =========================================================================
+
+    def _execute_dependency_installation(self):
+        """
+        Phase: Pre-Coding Dependency Installation
+
+        Runs BEFORE any code is generated. Ensures the system has the required
+        runtime tools and global CLIs for the detected tech stack:
+          - Node.js / npm (checked)
+          - NestJS CLI (@nestjs/cli) for NestJS backends
+          - create-vite for Vite/React frontends
+          - @vue/cli for Vue frontends
+          - Python / pip (checked)
+          - Python framework packages for Flask / FastAPI / Django backends
+
+        This guarantees that when the AI writes code, the execution environment
+        is already prepared to run it.
+        """
+        import shutil
+        import subprocess
+        import sys
+
+        tech_stack = self.project_scope.get('tech_stack', {})
+        needs_frontend = self.project_scope.get('needs_frontend', False)
+        needs_backend  = self.project_scope.get('needs_backend', False)
+        backend_framework  = tech_stack.get('backend_framework', 'nestjs').lower()
+        frontend_framework = tech_stack.get('frontend_framework', 'react').lower()
+
+        print("\n" + "=" * 70)
+        print("[MANAGER] === PHASE: PRE-CODING DEPENDENCY INSTALLATION ===")
+        print(f"[MANAGER]   Frontend: {frontend_framework if needs_frontend else 'N/A'}")
+        print(f"[MANAGER]   Backend:  {backend_framework  if needs_backend  else 'N/A'}")
+        print("=" * 70)
+
+        install_log = ["# Pre-Coding Dependency Installation\n\n"]
+
+        npm_path    = shutil.which("npm")    or shutil.which("npm.cmd")    or shutil.which("npm.exe")
+        node_path   = shutil.which("node")   or shutil.which("node.exe")
+        python_path = shutil.which("python") or shutil.which("python3")
+        pip_path    = shutil.which("pip")    or shutil.which("pip3")
+
+        install_log.append("## System Tool Availability\n")
+        install_log.append(f"- node:   {'✅ found' if node_path   else '❌ NOT found — install Node.js from https://nodejs.org'}\n")
+        install_log.append(f"- npm:    {'✅ found' if npm_path    else '❌ NOT found'}\n")
+        install_log.append(f"- python: {'✅ found' if python_path else '⚠️ not found (only needed for Python backends)'}\n")
+        install_log.append(f"- pip:    {'✅ found' if pip_path    else '⚠️ not found (only needed for Python backends)'}\n\n")
+
+        print(f"[INSTALL] node={'✅' if node_path else '❌'}  npm={'✅' if npm_path else '❌'}  "
+              f"python={'✅' if python_path else '⚠'}  pip={'✅' if pip_path else '⚠'}")
+
+        def _run(cmd, desc, cwd=None):
+            """Run a shell command and log the result."""
+            try:
+                result = subprocess.run(
+                    cmd,
+                    cwd=cwd or str(self.project_root),
+                    capture_output=True, text=True,
+                    timeout=180,
+                    shell=(sys.platform == 'win32'),
+                )
+                ok = result.returncode == 0
+                if ok:
+                    print(f"  [INSTALL] ✅ {desc}")
+                    install_log.append(f"- ✅ {desc}\n")
+                else:
+                    msg = (result.stderr or result.stdout or "").strip()[:200]
+                    print(f"  [INSTALL] ⚠️  {desc} — exit {result.returncode}: {msg}")
+                    install_log.append(f"- ⚠️ {desc}: exit {result.returncode} — {msg}\n")
+                return ok
+            except subprocess.TimeoutExpired:
+                print(f"  [INSTALL] ⚠️  {desc} — timed out (180s)")
+                install_log.append(f"- ⚠️ {desc}: timed out\n")
+                return False
+            except Exception as exc:
+                print(f"  [INSTALL] ❌ {desc} — {exc}")
+                install_log.append(f"- ❌ {desc}: {exc}\n")
+                return False
+
+        # ── Node / npm global tools ───────────────────────────────────────
+        if (needs_frontend or needs_backend) and npm_path:
+            install_log.append("## Node.js / npm Global Tool Setup\n")
+
+            # NestJS CLI
+            if needs_backend and backend_framework in ('nestjs', 'nest', 'nest.js'):
+                nest_cli = shutil.which("nest") or shutil.which("nest.cmd")
+                if not nest_cli:
+                    print("  [INSTALL] Installing NestJS CLI globally (@nestjs/cli)...")
+                    _run([npm_path, "install", "-g", "@nestjs/cli"],
+                         "Install @nestjs/cli (NestJS CLI)")
+                else:
+                    print(f"  [INSTALL] ✅ @nestjs/cli already installed → {nest_cli}")
+                    install_log.append("- ✅ @nestjs/cli already present\n")
+
+            # Vite / React
+            if needs_frontend and frontend_framework in ('react', 'vite'):
+                _run([npm_path, "install", "-g", "create-vite"],
+                     "Install create-vite (Vite scaffold tool)")
+
+            # Vue
+            if needs_frontend and frontend_framework == 'vue':
+                _run([npm_path, "install", "-g", "@vue/cli"],
+                     "Install @vue/cli")
+
+            # Next.js
+            if needs_frontend and frontend_framework in ('next', 'nextjs', 'next.js'):
+                _run([npm_path, "install", "-g", "create-next-app"],
+                     "Install create-next-app")
+
+            install_log.append("\n")
+
+        # ── Python global tools ───────────────────────────────────────────
+        is_python_backend = needs_backend and backend_framework in ('fastapi', 'flask', 'django')
+        if is_python_backend and pip_path:
+            install_log.append("## Python Framework Setup\n")
+            framework_pkgs = {
+                'fastapi': ['fastapi', 'uvicorn[standard]', 'python-dotenv', 'pydantic'],
+                'flask':   ['flask', 'flask-cors', 'python-dotenv'],
+                'django':  ['django', 'djangorestframework', 'django-cors-headers', 'python-dotenv'],
+            }
+            pkgs = framework_pkgs.get(backend_framework, [])
+            if pkgs:
+                print(f"  [INSTALL] Installing Python packages: {', '.join(pkgs)}")
+                _run([pip_path, "install"] + pkgs,
+                     f"Install {backend_framework} packages")
+            install_log.append("\n")
+
+        try:
+            self.artifact_manager.write_artifact(
+                "setup/DEPENDENCY_INSTALL_PRE_CODING.md",
+                "".join(install_log)
+            )
+        except Exception:
+            pass
+
+        print(f"[INSTALL] ✅ Pre-coding dependency installation complete.")
+        print("=" * 70 + "\n")
+
+    def _execute_post_generation_dep_install(self):
+        """
+        Phase: Post-Generation Dependency Installation
+
+        Runs AFTER all code generation (frontend + backend + missing files) is
+        finished, but BEFORE the browser tester is launched.
+
+        The AI has by now written package.json (Node) or requirements.txt
+        (Python) files — this phase INSTALLS those dependencies so the dev
+        server can actually start.
+
+        • frontend/  → npm install --legacy-peer-deps
+        • backend/   → npm install --legacy-peer-deps  (or pip install -r requirements.txt)
+        • root/      → npm install (if a root package.json exists, e.g. monorepo)
+        """
+        import shutil
+        import subprocess
+        import sys
+
+        print("\n" + "=" * 70)
+        print("[MANAGER] === PHASE: POST-GENERATION DEPENDENCY INSTALLATION ===")
+        print("[MANAGER]   Installing dependencies from generated manifests...")
+        print("=" * 70)
+
+        npm_path = shutil.which("npm") or shutil.which("npm.cmd") or shutil.which("npm.exe")
+        pip_path = shutil.which("pip") or shutil.which("pip3")
+
+        project_path    = Path(self.project_root)
+        frontend_subdir = self.config.get('templates', {}).get('frontend_subdir', 'frontend')
+        backend_subdir  = self.config.get('templates', {}).get('backend_subdir', 'backend')
+        frontend_path   = project_path / frontend_subdir
+        backend_path    = project_path / backend_subdir
+
+        install_results: list = []
+
+        def _npm_install(path: Path, label: str) -> bool:
+            pkg_json = path / "package.json"
+            if not pkg_json.exists():
+                print(f"  [INSTALL] ⚠️  No package.json in {label} — skipping")
+                return False
+            if not npm_path:
+                print(f"  [INSTALL] ⚠️  npm not available — skipping {label}")
+                return False
+
+            print(f"  [INSTALL] 📦 npm install → {label}")
+            try:
+                result = subprocess.run(
+                    [npm_path, "install", "--legacy-peer-deps"],
+                    cwd=str(path),
+                    capture_output=True, text=True,
+                    timeout=300,
+                    shell=(sys.platform == 'win32'),
+                )
+                if result.returncode == 0:
+                    print(f"  [INSTALL] ✅ {label} npm install complete")
+                    install_results.append(f"✅ {label}: npm install succeeded")
+                    return True
+                else:
+                    msg = (result.stderr or "").strip()[:300]
+                    print(f"  [INSTALL] ⚠️  {label} npm install exit {result.returncode}: {msg}")
+                    install_results.append(f"⚠ {label}: exit {result.returncode}")
+                    return False
+            except subprocess.TimeoutExpired:
+                print(f"  [INSTALL] ⚠️  {label} npm install timed out (300s)")
+                install_results.append(f"⚠ {label}: timed out")
+                return False
+            except Exception as exc:
+                print(f"  [INSTALL] ❌ {label} npm install failed: {exc}")
+                install_results.append(f"❌ {label}: {exc}")
+                return False
+
+        def _pip_install(path: Path, label: str) -> bool:
+            req_file = path / "requirements.txt"
+            if not req_file.exists():
+                print(f"  [INSTALL] ⚠️  No requirements.txt in {label} — skipping")
+                return False
+            if not pip_path:
+                print(f"  [INSTALL] ⚠️  pip not available — skipping {label}")
+                return False
+
+            print(f"  [INSTALL] 🐍 pip install -r requirements.txt → {label}")
+            try:
+                result = subprocess.run(
+                    [pip_path, "install", "-r", str(req_file)],
+                    cwd=str(path),
+                    capture_output=True, text=True,
+                    timeout=300,
+                    shell=(sys.platform == 'win32'),
+                )
+                if result.returncode == 0:
+                    print(f"  [INSTALL] ✅ {label} pip install complete")
+                    install_results.append(f"✅ {label}: pip install succeeded")
+                    return True
+                else:
+                    msg = (result.stderr or "").strip()[:300]
+                    print(f"  [INSTALL] ⚠️  {label} pip install exit {result.returncode}: {msg}")
+                    install_results.append(f"⚠ {label}: exit {result.returncode}")
+                    return False
+            except Exception as exc:
+                print(f"  [INSTALL] ❌ {label} pip install failed: {exc}")
+                install_results.append(f"❌ {label}: {exc}")
+                return False
+
+        tech_stack   = self.project_scope.get('tech_stack', {})
+        backend_lang = tech_stack.get('backend_language', 'TypeScript').lower()
+        is_python_be = 'python' in backend_lang or tech_stack.get('backend_framework', '').lower() in ('flask', 'fastapi', 'django')
+
+        # Frontend dependencies
+        if self.project_scope.get('needs_frontend', False) and frontend_path.exists():
+            _npm_install(frontend_path, "frontend")
+
+        # Backend dependencies
+        if self.project_scope.get('needs_backend', False) and backend_path.exists():
+            if is_python_be:
+                _pip_install(backend_path, "backend")
+            else:
+                _npm_install(backend_path, "backend")
+
+        # Root-level (monorepo / workspace setups)
+        root_pkg = project_path / "package.json"
+        if root_pkg.exists():
+            _npm_install(project_path, "root")
+
+        try:
+            report = "# Post-Generation Dependency Installation\n\n"
+            report += "\n".join(install_results) if install_results else "No dependencies installed (no manifests found)."
+            self.artifact_manager.write_artifact("setup/DEPENDENCY_INSTALL_POST_GEN.md", report)
+        except Exception:
+            pass
+
+        print(f"[INSTALL] ✅ Post-generation dependency installation complete.")
+        print("=" * 70 + "\n")
+
+    # =========================================================================
+    # END DEPENDENCY INSTALLATION PHASES
+    # =========================================================================
+
+    def _execute_compile_fixer_pass(self):
+        """
+        Scan every generated source file for compile-time / syntax errors and
+        invoke the fixer agent to repair them using OPERATION: EDIT_FILE /
+        WRITE_FILE blocks.  Works for BOTH frontend-only AND back-end/full-stack.
+
+        Two scanning strategies are used on every iteration:
+          1. Static heuristics — unbalanced braces, truncated files, Python AST,
+             JSON parse failures.  Works for all project types.
+          2. Real TypeScript compiler (tsc --noEmit) — only when a tsconfig.json
+             is found.  Catches actual TS type errors that heuristics miss.
+             For a React/Next.js/Vite frontend this is the main error source.
+
+        Loops up to MAX_ITERATIONS times until the project is clean, then hands
+        control to the browser tester.
+        """
+        import ast as _ast
+        import json as _json
+        import subprocess as _subprocess
+        import shutil as _shutil
+        import re as _re
+        import sys as _sys
+
+        print("\n" + "=" * 70)
+        print("[MANAGER] === COMPILE-TIME FIXER PASS ===")
+        print("=" * 70)
+
+        is_frontend = self.project_scope.get('needs_frontend', False)
+        is_backend  = self.project_scope.get('needs_backend', False)
+        scope_label = "frontend-only" if (is_frontend and not is_backend) else \
+                      ("backend-only" if (is_backend and not is_frontend) else "full-stack")
+        print(f"[MANAGER] Project type: {scope_label}")
+
+        MAX_ITERATIONS = 3
+        source_exts = {'.ts', '.tsx', '.js', '.jsx', '.py', '.json', '.css', '.scss', '.html', '.vue', '.svelte'}
+        skip_dirs = {'node_modules', '.git', 'dist', 'build', '.artifacts', '__pycache__',
+                     '.mummy_cache', 'coverage', '.next', '.nuxt', 'out'}
+
+        def _find_npm():
+            return _shutil.which("npm") or _shutil.which("npm.cmd") or _shutil.which("npm.exe")
+
+        def _run_tsc(pkg_root: Path) -> list:
+            """Run tsc --noEmit in pkg_root and parse errors into dicts."""
+            npm = _find_npm()
+            if not npm:
+                return []
+            tsconfig = pkg_root / "tsconfig.json"
+            if not tsconfig.exists():
+                return []
+
+            print(f"[COMPILE-FIX] Running tsc --noEmit in {pkg_root.name}/...")
+            try:
+                result = _subprocess.run(
+                    [npm, "exec", "--", "tsc", "--noEmit", "--pretty", "false"],
+                    cwd=str(pkg_root),
+                    capture_output=True, text=True,
+                    timeout=120,
+                    shell=True if _sys.platform == "win32" else False,
+                )
+                output = result.stdout + result.stderr
+            except Exception as exc:
+                print(f"[COMPILE-FIX] tsc run error (non-fatal): {exc}")
+                return []
+
+            # Parse lines like:  src/App.tsx(12,5): error TS2345: ...
+            tsc_pattern = _re.compile(
+                r'([^\s:]+\.(ts|tsx|js|jsx))\((\d+),(\d+)\):\s*(error|warning)\s+(TS\d+):\s*(.+?)$',
+                _re.MULTILINE
+            )
+            errs = []
+            for m in tsc_pattern.finditer(output):
+                errs.append({
+                    'type': f'TypeScript-{m.group(6)}',
+                    'file': m.group(1),
+                    'line': int(m.group(3)),
+                    'message': f"{m.group(6)}: {m.group(7).strip()}",
+                })
+            if errs:
+                print(f"[COMPILE-FIX] tsc found {len(errs)} TypeScript error(s).")
+            else:
+                print("[COMPILE-FIX] tsc: no TypeScript errors.")
+            return errs[:40]   # cap to avoid flooding the fixer
+
+        def _collect_package_roots() -> list:
+            """Return directories that contain a package.json (skip node_modules)."""
+            roots = []
+            for pkg in self.project_root.rglob("package.json"):
+                if any(sd in pkg.parts for sd in skip_dirs):
+                    continue
+                roots.append(pkg.parent)
+            return roots
+
+        for iteration in range(1, MAX_ITERATIONS + 1):
+            print(f"\n[MANAGER] --- Compile-Time Fixer Pass: iteration {iteration}/{MAX_ITERATIONS} ---")
+
+            errors: list = []
+
+            # ── Strategy 1: Static heuristics ─────────────────────────────────
+            for fp in self.project_root.rglob('*'):
+                if not fp.is_file():
+                    continue
+                if fp.suffix.lower() not in source_exts:
+                    continue
+                if any(sd in fp.parts for sd in skip_dirs):
+                    continue
+
+                try:
+                    text = fp.read_text(encoding='utf-8', errors='replace')
+                except Exception:
+                    continue
+
+                rel = str(fp.relative_to(self.project_root))
+
+                if fp.suffix == '.py':
+                    try:
+                        _ast.parse(text)
+                    except SyntaxError as se:
+                        errors.append({'type': 'SyntaxError', 'file': rel,
+                                       'line': se.lineno, 'message': str(se)})
+
+                elif fp.suffix == '.json':
+                    try:
+                        _json.loads(text)
+                    except _json.JSONDecodeError as je:
+                        errors.append({'type': 'JSONSyntaxError', 'file': rel,
+                                       'line': je.lineno, 'message': str(je)})
+
+                elif fp.suffix in {'.ts', '.tsx', '.js', '.jsx'}:
+                    stripped = text.rstrip()
+                    if stripped and stripped[-1] in ('(', ',', '{', '[', '=', '+', '-', '&&', '||'):
+                        errors.append({'type': 'truncated', 'file': rel,
+                                       'line': text.count('\n') + 1,
+                                       'message': f"File appears truncated (ends with '{stripped[-1]}')"})
+                    opens  = text.count('{') - text.count('}')
+                    opens2 = text.count('(') - text.count(')')
+                    if abs(opens) > 3 or abs(opens2) > 3:
+                        errors.append({'type': 'unbalanced_braces', 'file': rel, 'line': None,
+                                       'message': f'Unbalanced braces: {{}} diff={opens}, () diff={opens2}'})
+
+            # ── Strategy 2: Real TypeScript compiler (frontend / full-stack) ───
+            if is_frontend:
+                for pkg_root in _collect_package_roots():
+                    ts_errors = _run_tsc(pkg_root)
+                    errors.extend(ts_errors)
+
+            # ── Deduplicate by (file, line, message) ──────────────────────────
+            seen_keys = set()
+            unique_errors = []
+            for e in errors:
+                key = (e.get('file'), e.get('line'), e.get('message', '')[:80])
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    unique_errors.append(e)
+            errors = unique_errors
+
+            if not errors:
+                print("[MANAGER] ✓ Compile-Time Fixer Pass complete — no errors found. Project is clean!")
+                break
+
+            print(f"[MANAGER] Found {len(errors)} compile-time error(s). Invoking fixer agent...")
+
+            error_report = self._format_errors_for_fixer(errors)
+            self._execute_bug_fix_loop(error_report, errors)
+
+            print(f"[MANAGER] Fixer agent finished iteration {iteration}.")
+
+        self.save_checkpoint()
+        print("[MANAGER] === COMPILE-TIME FIXER PASS COMPLETE — handing off to browser tester ===")
+        print("=" * 70 + "\n")
+
     def _execute_code_validation(self):
         """
         Execute code validation phase - validates each generated file one by one.
@@ -4050,25 +4604,40 @@ export class {feature_name.capitalize()}Module {{}}
                 else:
                     print(f"[MANAGER] Attempting to continue despite phase failure...")
                     phase_context[f"{phase.value}_result"] = {"success": False, "error": str(e)}
-        
+
+        print("\n[MANAGER] All frontend phases complete. Wrapping up...")
+
         # Generate final manifest combining all phases
+        print("[MANAGER] Generating FRONTEND_MANIFEST.json...")
         self._generate_multi_phase_manifest(phase_context)
-        
-        # Post-processing: Ensure API client is properly connected
+
+        # Post-processing: Ensure API client is properly connected (fullstack only)
         if self.project_scope['needs_backend']:
+            print("[MANAGER] Ensuring frontend-backend API connection...")
             self._ensure_frontend_backend_connection()
-        
-        # Final validation
-        validation_errors = self._validate_frontend_code()
-        if validation_errors:
-            print(f"[MANAGER] Final validation warnings: {'; '.join(validation_errors)}")
-        
+
+        # NOTE: _validate_frontend_code() is intentionally skipped here.
+        # It rglobs every source file and checks every import — silently 30-60 s.
+        # The Compile-Time Fixer Pass (which runs immediately after this method
+        # returns) does the same job faster with real tsc output AND actually
+        # fixes the errors it finds.
+
         # Save checkpoint
+        print("[MANAGER] Saving checkpoint...")
         self.save_checkpoint()
         self._generate_materialized_files_report()
-        
-        print("[MANAGER] Multi-phase frontend generation complete!")
-        self.log_state_change(WorkflowState.BACKEND_CODING, WorkflowState.FRONTEND_CODING)
+
+        print("\n[MANAGER] ✓ Multi-phase frontend generation complete!")
+        print("[MANAGER] → Handing off to COMPILE-TIME FIXER PASS → BROWSER TESTING LOOP")
+
+        # Update state machine — use the current state as from_state so the
+        # transition is valid regardless of whether this is a frontend-only or
+        # full-stack project.
+        try:
+            self.log_state_change(self.state, WorkflowState.FRONTEND_CODING)
+        except Exception:
+            # If the transition is already logged or invalid, just force the state
+            self.state = WorkflowState.FRONTEND_CODING
     
     def _execute_frontend_coding_incremental(self):
         """
@@ -5970,6 +6539,182 @@ export default apiClient;
         
         return list(set(fixed))  # Remove duplicates
     
+    def _pre_test_fix_all_files(self):
+        """
+        Phase 0: Comprehensive fix pass on EVERY generated file before testing.
+
+        Runs in two stages:
+          Stage A — Structural auto-fixes (ProjectAutoFixer): duplicate dirs,
+                    wrong language files, missing routes, broken cn() utilities,
+                    hardcoded URLs, path alias mis-configuration.
+          Stage B — AI-powered fix sweep (CodebaseFixer): reads each source file,
+                    detects syntax errors, broken imports, truncated code, type
+                    errors, and makes surgical edits to repair them — exactly as
+                    a senior developer would before handing off to QA.
+
+        All errors found and fixes applied are written to
+          .mummy_artifacts/debugging/PRE_TEST_FIX_REPORT.md
+        so the testing agent can reference what was already fixed.
+        """
+        import time as _time
+
+        start = _time.time()
+        fix_log = ["# Pre-Test Fix Report\n\n"]
+
+        # ── Stage A: Structural / deterministic fixes ────────────────────────
+        print("[PRE-FIX] Stage A — Structural auto-fixes (ProjectAutoFixer)...")
+        try:
+            from .core.project_auto_fixer import ProjectAutoFixer
+            from .core.project_validator import ProjectValidator
+
+            validator = ProjectValidator(self.project_root, self.tech_stack if hasattr(self, 'tech_stack') else {})
+            validation_result = validator.validate_all()
+
+            auto_fixer = ProjectAutoFixer(self.project_root, self.tech_stack if hasattr(self, 'tech_stack') else {})
+            stage_a_results = auto_fixer.fix_all(validation_result)
+
+            passed = [r for r in stage_a_results if r.success]
+            failed = [r for r in stage_a_results if not r.success]
+            print(f"[PRE-FIX] Stage A complete: {len(passed)} fixes applied, {len(failed)} skipped.")
+
+            fix_log.append(f"## Stage A — Structural Fixes\n- Applied: {len(passed)}\n- Skipped: {len(failed)}\n\n")
+            for r in passed:
+                fix_log.append(f"- ✅ {r.fix_description}\n")
+            for r in failed:
+                fix_log.append(f"- ⚠️ Skipped: {r.fix_description} ({r.error})\n")
+            fix_log.append("\n")
+        except Exception as e:
+            print(f"[PRE-FIX] Stage A error (non-fatal): {e}")
+            fix_log.append(f"## Stage A\n- Skipped: {e}\n\n")
+
+        # ── Stage B: AI-powered sweep of every source file ──────────────────
+        print("[PRE-FIX] Stage B — AI codebase fixer sweep (CodebaseFixer)...")
+        try:
+            from .core.codebase_fixer import CodebaseFixer
+
+            # Collect all source files that should be clean before testing
+            source_exts = {'.ts', '.tsx', '.js', '.jsx', '.py', '.json', '.css', '.scss', '.html', '.vue', '.svelte'}
+            skip_dirs = {'node_modules', '.git', 'dist', 'build', '.artifacts', '__pycache__',
+                         '.mummy_cache', 'coverage', '.next', '.nuxt', 'out'}
+
+            all_source_files = []
+            for fp in self.project_root.rglob('*'):
+                if fp.is_file() and fp.suffix.lower() in source_exts:
+                    if not any(sd in fp.parts for sd in skip_dirs):
+                        all_source_files.append(fp)
+
+            print(f"[PRE-FIX] Scanning {len(all_source_files)} source files for errors...")
+
+            # Quick syntax-error pre-scan to build a targeted error list
+            import ast, json as _json
+            syntax_issues: list = []
+
+            for fp in all_source_files:
+                try:
+                    text = fp.read_text(encoding='utf-8', errors='replace')
+                except Exception:
+                    continue
+
+                # Python: real AST parse
+                if fp.suffix == '.py':
+                    try:
+                        ast.parse(text)
+                    except SyntaxError as se:
+                        syntax_issues.append({
+                            "type": "syntax", "file": str(fp.relative_to(self.project_root)),
+                            "line": se.lineno, "message": str(se)
+                        })
+
+                # JSON: parse check
+                elif fp.suffix == '.json':
+                    try:
+                        _json.loads(text)
+                    except _json.JSONDecodeError as je:
+                        syntax_issues.append({
+                            "type": "json_syntax", "file": str(fp.relative_to(self.project_root)),
+                            "line": je.lineno, "message": str(je)
+                        })
+
+                # TS/TSX/JS/JSX: heuristic truncation + obvious syntax checks
+                elif fp.suffix in {'.ts', '.tsx', '.js', '.jsx'}:
+                    stripped = text.rstrip()
+                    # Truncation: file ends mid-expression
+                    if stripped and stripped[-1] in ('(', ',', '{', '[', '=', '+', '-', '&&', '||', '?', ':'):
+                        syntax_issues.append({
+                            "type": "truncated", "file": str(fp.relative_to(self.project_root)),
+                            "line": text.count('\n') + 1,
+                            "message": f"File appears truncated (ends with '{stripped[-1]}')"
+                        })
+                    # Unbalanced braces
+                    opens  = text.count('{') - text.count('}')
+                    opens2 = text.count('(') - text.count(')')
+                    if abs(opens) > 2 or abs(opens2) > 2:
+                        syntax_issues.append({
+                            "type": "unbalanced_braces",
+                            "file": str(fp.relative_to(self.project_root)),
+                            "line": None,
+                            "message": f"Unbalanced braces: {{}} diff={opens}, () diff={opens2}"
+                        })
+
+            print(f"[PRE-FIX] Pre-scan found {len(syntax_issues)} issues to fix with AI fixer.")
+
+            if syntax_issues:
+                ai_fixer = CodebaseFixer(
+                    project_root=self.project_root,
+                    ai_interface=self.ai_interface,
+                    config=self.config,
+                    max_tool_rounds=80,
+                )
+
+                issue_blocks = []
+                for iss in syntax_issues:
+                    issue_blocks.append(
+                        f"- File: {iss['file']}"
+                        + (f"  Line: {iss['line']}" if iss.get('line') else "")
+                        + f"\n  Error: {iss['message']}"
+                    )
+
+                issue_text = "\n".join(issue_blocks[:40])  # cap at 40 to avoid context overflow
+
+                fix_result = ai_fixer.fix_issue(
+                    issue_description=f"Pre-test sweep: fix ALL of the following errors found across the "
+                          f"generated project files.\n\n{issue_text}",
+                    route="/",
+                    codebase_summary=self._build_codebase_summary_for_tester(),
+                )
+
+                applied = fix_result.files_modified + fix_result.files_created
+                print(f"[PRE-FIX] Stage B complete: {len(applied)} files fixed by AI.")
+
+                fix_log.append(f"## Stage B — AI Fixer Sweep\n")
+                fix_log.append(f"- Issues found: {len(syntax_issues)}\n")
+                fix_log.append(f"- Files modified: {len(applied)}\n")
+                for fp_mod in applied:
+                    fix_log.append(f"  - {fp_mod}\n")
+                fix_log.append("\n### Issues Addressed\n")
+                for iss in syntax_issues[:40]:
+                    fix_log.append(f"- {iss['file']}: {iss['message']}\n")
+            else:
+                print("[PRE-FIX] Stage B: No syntax/structural issues detected. Files look clean.")
+                fix_log.append("## Stage B — AI Fixer Sweep\n- No issues detected. All files clean.\n\n")
+
+        except Exception as e:
+            print(f"[PRE-FIX] Stage B error (non-fatal): {e}")
+            fix_log.append(f"## Stage B\n- Error during sweep: {e}\n\n")
+
+        elapsed = round(_time.time() - start, 1)
+        fix_log.append(f"\n---\n_Pre-test fix pass completed in {elapsed}s_\n")
+
+        try:
+            self.artifact_manager.write_artifact(
+                "debugging/PRE_TEST_FIX_REPORT.md",
+                "".join(fix_log)
+            )
+        except Exception:
+            pass
+
+        print(f"[PRE-FIX] ✅ Pre-test fix pass complete ({elapsed}s). Project ready for testing.")
+
     def _execute_testing_loop(self):
         """
         Execute the full testing pipeline with interactive testing.
@@ -5986,8 +6731,12 @@ export default apiClient;
         print("\n" + "=" * 70)
         print("[MANAGER] === INTERACTIVE TESTING & QUALITY ASSURANCE LOOP ===")
         print("=" * 70)
-        
-        self.log_state_change(WorkflowState.CODE_VALIDATION, WorkflowState.TESTING)
+
+        # Transition to TESTING from whatever state we're currently in
+        try:
+            self.log_state_change(self.state, WorkflowState.TESTING)
+        except Exception:
+            self.state = WorkflowState.TESTING
         
         # Determine project type for running
         is_fullstack = self.project_scope.get('needs_backend', False) and self.project_scope.get('needs_frontend', False)
@@ -5997,6 +6746,15 @@ export default apiClient;
         project_type = "full-stack" if is_fullstack else ("frontend-only" if is_frontend_only else "backend-only")
         print(f"[MANAGER] Project type detected: {project_type}")
         
+        # ─── Phase 0: Pre-Test Full-Codebase Fix Pass ───────────────────────────
+        # BEFORE the browser is ever launched, run the fixer agent across every
+        # generated file so that the testing agent starts from the cleanest
+        # possible state.  Syntax errors, broken imports, truncated files, and
+        # obvious runtime issues are all repaired here.
+        print("\n[MANAGER] === Phase 0: Pre-Test Full-Codebase Fix Pass ===")
+        print("[MANAGER] Running fixer agent on ALL generated files before testing...")
+        self._pre_test_fix_all_files()
+
         # Phase 1: Initial build & run verification
         print("\n[MANAGER] === Phase 1: Build & Run Verification ===")
         run_results = self._run_fullstack_project()
@@ -7194,7 +7952,28 @@ export default apiClient;
         # Feed to LLM for analysis
         codebase_summary = self._build_codebase_summary_for_tester()
         real_results_str = json_mod.dumps(real_test_results, indent=2, default=str)
-        
+
+        # ── Load architecture and design artifacts separately ────────────────
+        # The senior testing agent need these to cross-check every component,
+        # colour, spacing and page against the original intent.
+        architecture_plan = ""
+        try:
+            architecture_plan = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md") or ""
+        except Exception:
+            pass
+
+        design_plan = ""
+        try:
+            design_plan = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md") or ""
+        except Exception:
+            pass
+
+        project_plan = ""
+        try:
+            project_plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md") or ""
+        except Exception:
+            pass
+
         test_result = self.invoke_agent(
             agent_name="interactive_tester",
             inputs={
@@ -7205,7 +7984,10 @@ export default apiClient;
                 "project_type": server_info.get("project_type", "unknown"),
                 "frontend_url": server_info.get("frontend_url", "http://localhost:5173"),
                 "backend_url": server_info.get("backend_url", "http://localhost:3000"),
-                "real_test_results": real_results_str
+                "real_test_results": real_results_str,
+                "architecture_plan": architecture_plan[:6000] if architecture_plan else "Not available",
+                "design_plan": design_plan[:5000] if design_plan else "Not available",
+                "project_plan": project_plan[:3000] if project_plan else "Not available",
             }
         )
         
@@ -7645,43 +8427,90 @@ export default apiClient;
         return "\n".join(lines)
     
     def _build_codebase_summary_for_tester(self) -> str:
-        """Build a summary of the codebase for the interactive tester to understand what to test."""
+        """
+        Build a rich summary of the codebase for the interactive tester.
+
+        Includes:
+          - Project plan (what features / pages were requested)
+          - Generated ARCHITECTURE.md (tech stack, component tree, API contracts)
+          - DESIGN_RESEARCH.md (colour palette, typography, spacing, brand tone)
+          - Router / routes file (which URLs exist)
+          - Full file tree of generated project (excluding node_modules etc.)
+          - Pre-test fix report (what was already fixed before testing started)
+
+        The testing agent uses this to know EXACTLY what the project should look
+        like and behave like, so it can report deviations as real issues.
+        """
         summary_parts = []
-        
-        # Architecture
-        try:
-            arch = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
-            if arch:
-                summary_parts.append(f"## Architecture\n{arch[:3000]}")
-        except: pass
-        
-        # Project plan
+
+        # ── Project plan ─────────────────────────────────────────────────────
         try:
             plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
             if plan:
-                summary_parts.append(f"## Project Plan\n{plan[:2000]}")
-        except: pass
-        
-        # List all generated files
+                summary_parts.append(f"## PROJECT PLAN (what was requested)\n{plan[:3000]}")
+        except Exception:
+            pass
+
+        # ── Architecture (full — essential for senior tester) ─────────────────
         try:
-            files_list = []
-            for path in self.project_root.rglob('*'):
-                if path.is_file() and not any(skip in str(path) for skip in ['node_modules', '.git', 'dist', 'build', '.artifacts']):
-                    rel_path = path.relative_to(self.project_root)
-                    files_list.append(str(rel_path))
-            summary_parts.append(f"## Generated Files\n```\n{chr(10).join(sorted(files_list))}\n```")
-        except: pass
-        
-        # Read router/routes files for page discovery
+            arch = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
+            if arch:
+                summary_parts.append(
+                    f"## ARCHITECTURE (tech stack, component tree, API contracts, routing)\n"
+                    f"{arch[:5000]}"
+                )
+        except Exception:
+            pass
+
+        # ── Design research (colours, typography, layout, brand) ─────────────
         try:
-            for route_file in ['frontend/src/App.tsx', 'frontend/src/router.tsx', 'frontend/src/routes.tsx',
-                              'frontend/src/app/routes.ts', 'src/App.tsx', 'src/router.tsx']:
+            design = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md")
+            if design:
+                summary_parts.append(
+                    f"## DESIGN SPECIFICATION (colours, typography, spacing, components)\n"
+                    f"{design[:4000]}"
+                )
+        except Exception:
+            pass
+
+        # ── Pre-test fix report ───────────────────────────────────────────────
+        try:
+            pre_fix = self.artifact_manager.read_artifact("debugging/PRE_TEST_FIX_REPORT.md")
+            if pre_fix:
+                summary_parts.append(
+                    f"## PRE-TEST FIX REPORT (already fixed before testing)\n{pre_fix[:2000]}"
+                )
+        except Exception:
+            pass
+
+        # ── Router / routes file content ──────────────────────────────────────
+        try:
+            for route_file in [
+                'frontend/src/App.tsx', 'frontend/src/router.tsx', 'frontend/src/routes.tsx',
+                'frontend/src/app/routes.ts', 'src/App.tsx', 'src/router.tsx', 'src/routes.tsx',
+            ]:
                 full_path = self.project_root / route_file
                 if full_path.exists():
-                    content = full_path.read_text(encoding='utf-8')
-                    summary_parts.append(f"## Router ({route_file})\n```\n{content[:2000]}\n```")
-        except: pass
-        
+                    content = full_path.read_text(encoding='utf-8', errors='replace')
+                    summary_parts.append(
+                        f"## Routes file ({route_file})\n```tsx\n{content[:3000]}\n```"
+                    )
+                    break
+        except Exception:
+            pass
+
+        # ── Full generated file tree ──────────────────────────────────────────
+        try:
+            skip_dirs = {'node_modules', '.git', 'dist', 'build', '.artifacts',
+                         '__pycache__', '.mummy_cache', 'coverage', '.next'}
+            files_list = []
+            for path in sorted(self.project_root.rglob('*')):
+                if path.is_file() and not any(sd in path.parts for sd in skip_dirs):
+                    files_list.append(str(path.relative_to(self.project_root)))
+            summary_parts.append(f"## Generated Files\n```\n{chr(10).join(files_list)}\n```")
+        except Exception:
+            pass
+
         return "\n\n".join(summary_parts) if summary_parts else str(self.project_root)
     
     def _discover_project_routes(self) -> List[Dict[str, str]]:
@@ -8270,12 +9099,26 @@ export default apiClient;
         self.log_state_change(WorkflowState.CODE_VALIDATION, WorkflowState.TESTING)
         
         while self.current_fix_iteration < self.max_fix_iterations:
+            # Load architecture and design for the testing agent
+            _arch = ""
+            _design = ""
+            try:
+                _arch = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md") or ""
+            except Exception:
+                pass
+            try:
+                _design = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md") or ""
+            except Exception:
+                pass
+
             # Test agent runs the project and captures ALL errors
             test_result = self.invoke_agent(
                 agent_name="testing",
                 inputs={
                     "codebase": str(self.project_root),
-                    "run_project": True
+                    "run_project": True,
+                    "architecture_plan": _arch[:5000] if _arch else "Not available",
+                    "design_plan": _design[:4000] if _design else "Not available",
                 }
             )
             
@@ -8980,68 +9823,101 @@ test.describe('Application E2E Tests', () => {
     
     def _execute_bug_fix_loop(self, test_report: str, errors: List[Dict[str, Any]] = None):
         """
-        Execute a single bug-fix iteration.
+        Execute a COMPLETE bug-fix loop - fixes ALL errors until 0 remain.
         
-        UPDATED: Now accepts structured errors from test report and passes them
-        directly to the fixer agent for surgical fixes.
+        UPDATED: Now uses fix_all_typescript_errors() which handles everything:
+        1. Runs tsc to get current errors
+        2. Fixes them (FastFixer + LLM)
+        3. Runs tsc again to verify
+        4. If errors remain, fixes them too (up to 5 iterations)
+        5. Returns only when ALL errors fixed or max iterations reached
+        
+        NO MORE SEPARATE bug_analysis/fix_planner CALLS NEEDED!
         
         Args:
             test_report: The full test report text
-            errors: List of structured error dictionaries with file, line, message
+            errors: List of structured error dictionaries (now optional - tsc provides them)
         """
-        self.log_state_change(WorkflowState.TESTING, WorkflowState.BUG_ANALYSIS)
+        # Only do state transitions if we're actually in TESTING state
+        # (compile-time fixer calls this from CODE_VALIDATION state)
+        in_testing_state = self.state == WorkflowState.TESTING
         
-        # Write errors to a structured file for the fixer
+        if in_testing_state:
+            self.log_state_change(WorkflowState.TESTING, WorkflowState.FIXING)
+        else:
+            print(f"[MANAGER] Running fixer from {self.state.value} state (no state transition)")
+        
+        # Write initial errors to file for reference
         if errors:
-            error_summary = "# Errors Found During Testing\n\n"
+            error_summary = "# Initial Errors Found During Testing\n\n"
             for i, err in enumerate(errors, 1):
                 error_summary += f"## Error #{i}\n"
                 error_summary += f"- **File**: {err.get('file', 'unknown')}\n"
                 error_summary += f"- **Line**: {err.get('line', 'unknown')}\n"
                 error_summary += f"- **Message**: {err.get('message', 'unknown')}\n"
-                if err.get('context'):
-                    error_summary += f"- **Context**:\n```\n{chr(10).join(err['context'])}\n```\n"
                 error_summary += "\n"
-            
-            self.artifact_manager.write_artifact("debugging/ERRORS_FOUND.md", error_summary)
+            self.artifact_manager.write_artifact("debugging/INITIAL_ERRORS.md", error_summary)
         
-        self.invoke_agent(
-            agent_name="bug_analysis",
-            inputs={
-                "test_report": test_report,
-                "errors": errors
-            }
+        # ─── USE COMPLETE FIX LOOP — SELF-CONTAINED ───
+        # The fix_all_typescript_errors() method handles EVERYTHING:
+        # - Runs tsc to get errors
+        # - Fixes them (FastFixer for ~80%, LLM for complex)
+        # - Runs tsc again to verify
+        # - If more errors, fixes them too
+        # - Loops until 0 errors or max iterations (5)
+        
+        codebase_fixer = CodebaseFixer(
+            project_root=self.project_root,
+            ai_interface=self.ai_interface,
+            config=self.config,
+            max_tool_rounds=50,
         )
         
-        self.log_state_change(WorkflowState.BUG_ANALYSIS, WorkflowState.FIX_PLANNING)
+        # Build codebase summary for context
+        codebase_summary = ""
+        if hasattr(self, '_build_codebase_summary_for_tester'):
+            try:
+                codebase_summary = self._build_codebase_summary_for_tester()
+            except Exception:
+                pass
         
-        bug_analysis = self.artifact_manager.read_artifact("debugging/BUG_ANALYSIS.md")
-        architecture = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
-        
-        self.invoke_agent(
-            agent_name="fix_planner",
-            inputs={
-                "bug_analysis": bug_analysis,
-                "architecture": architecture,
-                "errors": errors
-            }
+        # ═══ COMPLETE FIX LOOP - FIX → VERIFY → REPEAT ═══
+        # This replaces the old: bug_analysis → fix_planner → batch_fix flow
+        # Now it's just ONE CALL that handles everything!
+        result = codebase_fixer.fix_all_typescript_errors(
+            max_iterations=5,
+            codebase_summary=codebase_summary,
         )
         
-        self.log_state_change(WorkflowState.FIX_PLANNING, WorkflowState.FIXING)
+        # Write comprehensive fix log
+        fix_log = f"# Complete Fix Log\n\n"
+        fix_log += f"**Success:** {'✅ YES' if result['success'] else '❌ NO'}\n"
+        fix_log += f"**Iterations:** {result['iterations']}/5\n"
+        fix_log += f"**Total Errors Found:** {result['total_errors_found']}\n"
+        fix_log += f"**Total Fixed:** {result['total_fixed']}\n"
+        fix_log += f"**Final Error Count:** {result['final_error_count']}\n\n"
         
-        fix_plan = self.artifact_manager.read_artifact("debugging/FIX_PLAN.md")
+        fix_log += f"## Files Modified ({len(result['files_modified'])})\n"
+        for f in result['files_modified']:
+            fix_log += f"- {f}\n"
         
-        # Invoke fixer with the fix plan and errors
-        self.invoke_agent(
-            agent_name="fixer",
-            inputs={
-                "fix_plan": fix_plan,
-                "errors": errors,
-                "project_root": str(self.project_root)
-            }
-        )
+        fix_log += f"\n## Files Created ({len(result['files_created'])})\n"
+        for f in result['files_created']:
+            fix_log += f"- {f}\n"
         
-        self.log_state_change(WorkflowState.FIXING, WorkflowState.TESTING)
+        if result['npm_packages_added']:
+            fix_log += f"\n## NPM Packages Added ({len(result['npm_packages_added'])})\n"
+            for pkg in result['npm_packages_added']:
+                fix_log += f"- 📦 {pkg}\n"
+        
+        self.artifact_manager.write_artifact("debugging/FIX_LOG.md", fix_log)
+        
+        print(f"\n[MANAGER] Complete fix loop: {result['total_fixed']} fixes applied in {result['iterations']} iteration(s).")
+        print(f"[MANAGER] Final error count: {result['final_error_count']}")
+        
+        # Only transition back to TESTING if we came from there
+        if in_testing_state:
+            self.log_state_change(WorkflowState.FIXING, WorkflowState.TESTING)
     
     def _generate_multi_phase_test_report(self, context: Dict[str, Any]):
         """Generate combined test report from all phases"""
@@ -10006,18 +10882,66 @@ List any issues found and provide recommendations.
         # Build user message
         user_message = self._build_agent_task(agent_name, inputs)
 
+        # Check if streaming is enabled
+        enable_streaming = self.config.get('system', {}).get('enable_streaming', False)
+        
         # Call AI model with timeout
         try:
-            response = self.ai_interface.call_model(
-                system_prompt=system_prompt,
-                user_message=user_message,
-                model=agent_config.get('model', 'claude-sonnet-4-20250514'),
-                provider=agent_config.get('provider', 'anthropic'),
-                max_tokens=agent_config.get('max_tokens', 8000),
-                temperature=agent_config.get('temperature', 0.2),
-                agent_name=agent_name,
-                timeout=timeout
-            )
+            if enable_streaming:
+                # Use streaming for real-time progress display
+                print(f"[MANAGER] Using streaming mode for {agent_name} agent...")
+                full_content = []
+                token_count = 0
+                for chunk in self.ai_interface.call_model_streaming(
+                    system_prompt=system_prompt,
+                    user_message=user_message,
+                    model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+                    provider=agent_config.get('provider', 'anthropic'),
+                    max_tokens=agent_config.get('max_tokens', 8000),
+                    temperature=agent_config.get('temperature', 0.2),
+                    agent_name=agent_name,
+                    timeout=timeout
+                ):
+                    if chunk:
+                        full_content.append(chunk)
+                        token_count += len(chunk) // 4  # Rough estimate
+                        # Print progress every ~1000 characters
+                        if token_count % 250 == 0:
+                            print(f"\r  [STREAMING] Received {len(''.join(full_content))} chars...", end='', flush=True)
+                
+                print()  # New line after streaming completes
+                content = ''.join(full_content)
+                
+                # If streaming returned empty content, fall back to non-streaming
+                if not content.strip():
+                    print(f"[MANAGER] WARNING: Streaming returned empty content. Falling back to non-streaming...")
+                    response = self.ai_interface.call_model(
+                        system_prompt=system_prompt,
+                        user_message=user_message,
+                        model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+                        provider=agent_config.get('provider', 'anthropic'),
+                        max_tokens=agent_config.get('max_tokens', 8000),
+                        temperature=agent_config.get('temperature', 0.2),
+                        agent_name=agent_name,
+                        timeout=timeout
+                    )
+                else:
+                    response = {
+                        'content': content,
+                        'usage': {'input_tokens': len(system_prompt) // 4 + len(user_message) // 4, 'output_tokens': token_count}
+                    }
+            else:
+                # Use non-streaming mode
+                response = self.ai_interface.call_model(
+                    system_prompt=system_prompt,
+                    user_message=user_message,
+                    model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+                    provider=agent_config.get('provider', 'anthropic'),
+                    max_tokens=agent_config.get('max_tokens', 8000),
+                    temperature=agent_config.get('temperature', 0.2),
+                    agent_name=agent_name,
+                    timeout=timeout
+                )
         except TimeoutError as e:
             raise WorkflowException(f"Agent {agent_name} timed out after {timeout}s: {str(e)}")
 
@@ -10199,6 +11123,16 @@ List any issues found and provide recommendations.
         
         print(f"[MANAGER] Total file blocks found: {len(parsed_blocks)}")
         
+        # 1.55b. Execute OPERATION blocks for fixer agent (surgical file edits: EDIT_FILE, WRITE_FILE)
+        # The fixer prompt instructs models to output OPERATION: EDIT_FILE / WRITE_FILE blocks.
+        # These are not file marker blocks, so they won't be found above. We execute them here.
+        if agent_name == 'fixer' and not parsed_blocks:
+            ops_executed = self._execute_fixer_operation_blocks(content)
+            if ops_executed > 0:
+                print(f"[MANAGER] ✅ Fixer executed {ops_executed} file operation(s)")
+            else:
+                print(f"[MANAGER] ⚠ Fixer agent produced no executable operation blocks")
+        
         # 1.6. FALLBACK: Check if model returned descriptive text instead of code
         # This happens when models like Llama return plans instead of actual code
         if agent_name == 'frontend_coding' and not parsed_blocks:
@@ -10317,7 +11251,325 @@ List any issues found and provide recommendations.
             # Special handling for architecture freeze
             if agent_name == 'architecture':
                 self.artifact_manager.freeze_architecture(artifact_path)
-    
+
+    # =========================================================================
+    # FIX LOOP HELPERS — synthetic fallbacks + OPERATION block execution
+    # =========================================================================
+
+    def _is_agent_output_unusable(self, content: str) -> bool:
+        """
+        Return True when an agent's artifact contains tool-call syntax or is empty,
+        meaning the model did NOT follow the file-marker format instructions.
+        """
+        if not content or not content.strip():
+            return True
+        lower = content.lower()
+        BAD_PATTERNS = [
+            '<minimax:tool_call>', '<tool_call>', 'invoke name=',
+            '<invoke', '</invoke', '<parameter name=', '</tool_call>',
+            'operation: read_file', 'operation: edit_file',
+        ]
+        for pat in BAD_PATTERNS:
+            if pat in lower:
+                return True
+        # Very short content that only contains a tool-call prologue
+        stripped = content.strip()
+        if len(stripped) < 300 and (stripped.startswith('<') or "let me" in lower or "i'll" in lower[:60]):
+            return True
+        return False
+
+    def _synthesize_bug_analysis(self, errors) -> str:
+        """
+        Build a minimal but valid BUG_ANALYSIS.md from the structured errors list
+        so that fix_planner and fixer have real input even when the LLM fails to
+        follow the file-marker format.
+        """
+        if not errors:
+            errors = []
+        lines = [
+            "# Bug Analysis Report",
+            "## Summary",
+            f"- Total bugs found: {len(errors)}",
+            f"- Critical: {sum(1 for e in errors if e.get('severity') == 'critical')}",
+            f"- Major: {sum(1 for e in errors if e.get('severity') in ('major', 'error'))}",
+            f"- Minor: {sum(1 for e in errors if e.get('severity') not in ('critical', 'major', 'error'))}",
+            "",
+            "## Bug List",
+        ]
+        for i, err in enumerate(errors, 1):
+            file_ = err.get('file', 'unknown')
+            line_ = err.get('line', 'unknown')
+            msg   = err.get('message', 'unknown error')
+            sev   = err.get('severity', 'critical').upper()
+            # Guess category from message
+            msg_lower = msg.lower()
+            if any(k in msg_lower for k in ('import', 'module', 'cannot find', 'not found')):
+                cat = 'DEPENDENCY'
+            elif any(k in msg_lower for k in ('type', 'typescript', 'ts')):
+                cat = 'SYNTAX'
+            elif any(k in msg_lower for k in ('connect', 'api', 'network', 'econnrefused')):
+                cat = 'INTEGRATION'
+            else:
+                cat = 'LOGIC'
+            lines += [
+                f"\n### Bug #{i:03d}",
+                f"- **Severity**: {sev}",
+                f"- **Category**: {cat}",
+                f"- **Error Message**: {msg}",
+                f"- **Affected Files**: {file_} (line {line_})",
+                f"- **Fix Complexity**: HIGH",
+            ]
+            if err.get('context'):
+                ctx = '\n'.join(err['context']) if isinstance(err['context'], list) else str(err['context'])
+                lines += [f"- **Context**:\n```\n{ctx}\n```"]
+        lines += [
+            "\n## Recommended Fix Order",
+        ]
+        for i, err in enumerate(errors, 1):
+            lines.append(f"{i}. Bug #{i:03d} — {err.get('message', '')[:80]}")
+        return "\n".join(lines)
+
+    def _synthesize_fix_plan(self, errors, bug_analysis: str) -> str:
+        """
+        Build a minimal but valid FIX_PLAN.md from the structured errors list so
+        the fixer agent receives actionable instructions even when fix_planner fails.
+        """
+        if not errors:
+            errors = []
+        lines = [
+            "# Fix Plan",
+            "## Fix Sequence",
+        ]
+        for i, err in enumerate(errors, 1):
+            lines.append(f"{i}. Fix Bug #{i:03d} (CRITICAL) — {err.get('message', '')[:80]}")
+        lines.append("\n## Fix Strategies")
+        for i, err in enumerate(errors, 1):
+            file_ = err.get('file', 'unknown')
+            line_ = err.get('line', 'unknown')
+            msg   = err.get('message', 'unknown error')
+            lines += [
+                f"\n### Fix for Bug #{i:03d}",
+                f"- **Bug ID**: #{i:03d}",
+                f"- **Target Files**: {file_}",
+                f"- **Strategy**: Fix the error at line {line_}: {msg}",
+                f"- **Changes Required**:",
+                f"  - File: {file_}",
+                f"  - Line(s): {line_}",
+                f"  - Change: Resolve: {msg}",
+                f"- **Validation**: Ensure server starts and page loads without this error",
+                f"- **Architecture Impact**: NONE",
+            ]
+        lines.append("\n## Risk Assessment")
+        lines.append("- High risk fixes: none identified")
+        lines.append("- Dependencies between fixes: fix in order listed")
+        return "\n".join(lines)
+
+    def _preload_error_files(self, errors) -> str:
+        """
+        Read the source files referenced in errors and return their contents as a
+        single string so the fixer agent can make EDIT_FILE operations without
+        needing READ_FILE round-trips.
+        """
+        if not errors:
+            return "(No error files to preload)"
+        seen = set()
+        sections = []
+        for err in errors:
+            file_path_str = err.get('file', '')
+            if not file_path_str or file_path_str in seen:
+                continue
+            seen.add(file_path_str)
+            # Try to resolve: could be relative to project_root or absolute
+            candidate = Path(file_path_str)
+            if not candidate.is_absolute():
+                candidate = self.project_root / file_path_str
+            try:
+                if candidate.exists() and candidate.is_file():
+                    file_content = candidate.read_text(encoding='utf-8', errors='replace')
+                    # Truncate very large files to avoid flooding the prompt
+                    if len(file_content) > 8000:
+                        file_content = file_content[:8000] + "\n... [truncated for brevity]"
+                    rel = file_path_str if not Path(file_path_str).is_absolute() else str(candidate.relative_to(self.project_root))
+                    sections.append(f"### FILE: {rel}\n```\n{file_content}\n```")
+                else:
+                    sections.append(f"### FILE: {file_path_str}\n(File does not exist — skip this fix)")
+            except Exception as e:
+                sections.append(f"### FILE: {file_path_str}\n(Could not read: {e})")
+        if not sections:
+            return "(No readable error files found)"
+        return "\n\n".join(sections)
+
+    def _execute_fixer_operation_blocks(self, content: str) -> int:
+        """
+        Parse and execute OPERATION blocks output by the fixer agent:
+          - OPERATION: EDIT_FILE  → find OLD content in file and replace with NEW
+          - OPERATION: WRITE_FILE → create/overwrite file with CONTENT
+          - OPERATION: INSERT_AFTER / INSERT_BEFORE → insert lines
+          - OPERATION: READ_FILE  → skip (read-ops don't modify files)
+
+        Returns the number of write/edit operations successfully executed.
+        """
+        import re as _re
+
+        ops_executed = 0
+
+        # Strip markdown code fences if any — content may have ``` wrappers
+        # Match all ``` ... ``` blocks or just treat full content as operation stream
+        # First try to find operation blocks inside code fences
+        fenced_blocks = _re.findall(r'```[^\n]*\n([\s\S]*?)```', content)
+        # Also consider the full content itself (operations may not be fenced)
+        candidates = fenced_blocks + [content]
+
+        for block in candidates:
+            ops_executed += self._parse_and_execute_operations(block)
+
+        return ops_executed
+
+    def _parse_and_execute_operations(self, block: str) -> int:
+        """Parse a string for OPERATION: blocks and execute file write/edit operations."""
+        import re as _re
+
+        ops_executed = 0
+        lines = block.split('\n')
+        i = 0
+        while i < len(lines):
+            line = lines[i].strip()
+            if not line.upper().startswith('OPERATION:'):
+                i += 1
+                continue
+
+            op = line.split(':', 1)[1].strip().upper()
+            i += 1
+
+            # Read FILE: line
+            file_path_str = None
+            if i < len(lines) and lines[i].strip().upper().startswith('FILE:'):
+                file_path_str = lines[i].split(':', 1)[1].strip()
+                i += 1
+
+            if not file_path_str:
+                continue
+
+            # Resolve path
+            fp = Path(file_path_str)
+            if not fp.is_absolute():
+                fp = self.project_root / file_path_str
+            # Also handle paths that start with the project name or "projects/"
+            if not fp.exists() or fp.is_dir():
+                # Try stripping leading path segments to find the file
+                parts = Path(file_path_str).parts
+                for start in range(1, min(4, len(parts))):
+                    candidate = self.project_root / Path(*parts[start:])
+                    if candidate.exists() and candidate.is_file():
+                        fp = candidate
+                        break
+
+            if op in ('WRITE_FILE',):
+                # Collect CONTENT: section
+                content_lines = []
+                if i < len(lines) and lines[i].strip().upper().startswith('CONTENT:'):
+                    i += 1  # skip CONTENT: header
+                while i < len(lines):
+                    next_line = lines[i].strip()
+                    if next_line.upper().startswith('OPERATION:'):
+                        break  # next operation starts
+                    content_lines.append(lines[i])
+                    i += 1
+                file_content = '\n'.join(content_lines)
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                self._tracked_write(fp, file_content, str(file_path_str))
+                print(f"[FIXER] WRITE_FILE: {file_path_str} ({len(file_content)} chars)")
+                ops_executed += 1
+
+            elif op in ('EDIT_FILE',):
+                # Collect OLD: and NEW: sections
+                old_lines = []
+                new_lines = []
+                section = None
+                while i < len(lines):
+                    next_line = lines[i].strip()
+                    if next_line.upper().startswith('OPERATION:'):
+                        break
+                    if next_line.upper() == 'OLD:':
+                        section = 'old'
+                        i += 1
+                        continue
+                    if next_line.upper() == 'NEW:':
+                        section = 'new'
+                        i += 1
+                        continue
+                    if section == 'old':
+                        old_lines.append(lines[i])
+                    elif section == 'new':
+                        new_lines.append(lines[i])
+                    i += 1
+                old_text = '\n'.join(old_lines)
+                new_text = '\n'.join(new_lines)
+                if fp.exists() and old_text.strip():
+                    try:
+                        orig = fp.read_text(encoding='utf-8', errors='replace')
+                        if old_text in orig:
+                            updated = orig.replace(old_text, new_text, 1)
+                            self._tracked_write(fp, updated, str(file_path_str))
+                            print(f"[FIXER] EDIT_FILE: {file_path_str} (replaced {len(old_text)} chars)")
+                            ops_executed += 1
+                        else:
+                            print(f"[FIXER] EDIT_FILE: OLD content not found in {file_path_str} — skipping")
+                    except Exception as e:
+                        print(f"[FIXER] EDIT_FILE error for {file_path_str}: {e}")
+                elif not fp.exists():
+                    print(f"[FIXER] EDIT_FILE: {file_path_str} does not exist — writing as new file")
+                    fp.parent.mkdir(parents=True, exist_ok=True)
+                    self._tracked_write(fp, new_text, str(file_path_str))
+                    ops_executed += 1
+
+            elif op in ('READ_FILE',):
+                # Skip read operations — they don't modify files
+                # Consume any LINES: specifier
+                while i < len(lines):
+                    next_line = lines[i].strip()
+                    if next_line.upper().startswith('OPERATION:') or next_line.upper().startswith('FILE:'):
+                        break
+                    i += 1
+
+            elif op in ('INSERT_AFTER', 'INSERT_BEFORE'):
+                line_num = None
+                content_lines = []
+                if i < len(lines) and lines[i].strip().upper().startswith('LINE:'):
+                    try:
+                        line_num = int(lines[i].split(':', 1)[1].strip()) - 1  # 0-indexed
+                    except ValueError:
+                        pass
+                    i += 1
+                if i < len(lines) and lines[i].strip().upper().startswith('CONTENT:'):
+                    i += 1
+                while i < len(lines):
+                    next_line = lines[i].strip()
+                    if next_line.upper().startswith('OPERATION:'):
+                        break
+                    content_lines.append(lines[i])
+                    i += 1
+                insert_text = '\n'.join(content_lines)
+                if fp.exists() and line_num is not None:
+                    try:
+                        orig_lines = fp.read_text(encoding='utf-8', errors='replace').split('\n')
+                        if op == 'INSERT_AFTER':
+                            orig_lines.insert(line_num + 1, insert_text)
+                        else:
+                            orig_lines.insert(line_num, insert_text)
+                        updated = '\n'.join(orig_lines)
+                        self._tracked_write(fp, updated, str(file_path_str))
+                        print(f"[FIXER] {op}: {file_path_str} at line {line_num}")
+                        ops_executed += 1
+                    except Exception as e:
+                        print(f"[FIXER] {op} error for {file_path_str}: {e}")
+
+            else:
+                # Unknown operation, skip
+                pass
+
+        return ops_executed
+
     def _build_agent_prompt(self, agent_name: str, inputs: Dict[str, Any]) -> str:
         """Build system prompt for agent with contextual skills integration"""
         prompt_path = Path(__file__).parent / "agents" / f"{agent_name}_prompt.txt"
@@ -10466,26 +11718,19 @@ List any issues found and provide recommendations.
                 print(f"[MANAGER] WARNING: Frontend regeneration partially failed: {e}")
                 print("[MANAGER] Attempting fallback generation for remaining files...")
                 self._fallback_generate_frontend_files(missing_frontend_files)
-        
-        # Step 4: Post-regeneration validation
-        remaining_backend, remaining_frontend = self._detect_all_missing_files()
-        remaining_total = len(remaining_backend) + len(remaining_frontend)
-        
-        if remaining_total > 0:
-            print(f"[MANAGER] ⚠ {remaining_total} files still missing after regeneration:")
-            for f in remaining_backend[:10]:
-                print(f"[MANAGER]   Backend: {f['path']}")
-            for f in remaining_frontend[:10]:
-                print(f"[MANAGER]   Frontend: {f['path']}")
-        else:
-            print("[MANAGER] ✓ All missing files successfully regenerated!")
-        
-        # Save checkpoint after regeneration
+
+        # Step 4: Save checkpoint and wrap up
+        # NOTE: No second _detect_all_missing_files() scan here — that function
+        # re-reads every source file and can silently hang for 30-60 s on large
+        # projects.  Any remaining gaps will be caught by the Compile-Time Fixer
+        # Pass and the Browser Testing loop that run immediately after.
+        print("\n[MANAGER] Saving checkpoint after missing-file regeneration...")
         self.save_checkpoint()
         self._generate_materialized_files_report()
-        
+
         print("=" * 70)
         print("[MANAGER] === MISSING FILES REGENERATION COMPLETE ===")
+        print("[MANAGER] → Handing off to COMPILE-TIME FIXER PASS...")
         print("=" * 70 + "\n")
 
     def _detect_all_missing_files(self):
@@ -11281,13 +12526,18 @@ List any issues found and provide recommendations.
         
         # Execute each group as a phase
         phase_order = ['critical_infra', 'contexts', 'services', 'components', 'pages', 'hooks_utils', 'styles', 'other']
-        
+        total_phases = sum(1 for p in phase_order if groups[p])
+        phase_idx = 0
+
         for phase_name in phase_order:
             files_to_generate = groups[phase_name]
             if not files_to_generate:
                 continue
-            
-            print(f"\n[FRONTEND-REGEN] Phase: {phase_name} ({len(files_to_generate)} files)")
+
+            phase_idx += 1
+            print(f"\n[FRONTEND-REGEN] Phase {phase_idx}/{total_phases}: {phase_name} ({len(files_to_generate)} files)")
+            print(f"[FRONTEND-REGEN]   Files: {', '.join(mf['path'] for mf in files_to_generate[:5])}"
+                  + (f" ... +{len(files_to_generate)-5} more" if len(files_to_generate) > 5 else ""))
             
             if _phase_tracker:
                 try:
@@ -11994,7 +13244,7 @@ export default {comp_name};
             WorkflowState.BACKEND_CODING: [WorkflowState.FRONTEND_CODING],
             WorkflowState.FRONTEND_CODING: [WorkflowState.CODE_VALIDATION],  # NEW: Go to validation before testing
             WorkflowState.CODE_VALIDATION: [WorkflowState.TESTING, WorkflowState.FRONTEND_CODING],  # Can go back to fix
-            WorkflowState.TESTING: [WorkflowState.BUG_ANALYSIS, WorkflowState.VERIFICATION],
+            WorkflowState.TESTING: [WorkflowState.BUG_ANALYSIS, WorkflowState.VERIFICATION, WorkflowState.FIXING],  # Direct to FIXING for self-contained fixer
             WorkflowState.BUG_ANALYSIS: [WorkflowState.FIX_PLANNING],
             WorkflowState.FIX_PLANNING: [WorkflowState.FIXING],
             WorkflowState.FIXING: [WorkflowState.TESTING],
@@ -12064,36 +13314,39 @@ export default {comp_name};
     def _detect_project_scope_from_plan(self):
         """
         Detect project scope from existing project plan artifact.
-        This is used when resuming from a checkpoint that doesn't have project_scope saved.
+        Used when resuming from a checkpoint that doesn't have project_scope saved.
+        Uses the same frontend-first rule as _detect_project_scope.
         """
         try:
             if self.artifact_manager.artifact_exists("planning/PROJECT_PLAN.md"):
                 plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
                 plan_lower = plan.lower()
-                
-                # Check for frontend-only indicators
-                frontend_only_indicators = [
-                    'frontend-only', 'front-end only', 'frontend only',
-                    'no backend', 'no back-end', 'without backend',
-                    'static site', 'static website', 'static page',
-                    'single-page application', 'spa', 'landing page'
+
+                # Default = frontend only; backend enabled only when explicitly mentioned
+                backend_trigger_keywords = [
+                    'backend', 'back-end', 'back end',
+                    'full stack', 'full-stack', 'fullstack',
+                    'rest api', 'restful api', 'graphql', 'api server',
+                    'server side', 'server-side',
+                    'nestjs', 'nest.js', 'express', 'expressjs',
+                    'django', 'flask', 'fastapi',
+                    'spring boot', 'laravel',
+                    'postgresql', 'postgres', 'mysql', 'mongodb', 'prisma orm',
+                    'sqlite', 'redis', 'typeorm',
                 ]
-                
-                needs_backend = True
-                needs_frontend = True
-                needs_database = True
-                
-                for indicator in frontend_only_indicators:
-                    if indicator in plan_lower:
-                        needs_backend = False
-                        needs_database = False
-                        print(f"[MANAGER] Frontend-only mode detected from plan (indicator: '{indicator}')")
-                        break
-                
+                needs_backend = any(kw in plan_lower for kw in backend_trigger_keywords)
+                needs_database = needs_backend
+
+                backend_only_keywords = [
+                    'backend only', 'back-end only', 'no frontend', 'no front-end',
+                    'without frontend', 'without front-end',
+                ]
+                needs_frontend = not any(kw in plan_lower for kw in backend_only_keywords)
+
                 self.project_scope = {
                     'needs_backend': needs_backend,
                     'needs_frontend': needs_frontend,
-                    'needs_database': needs_database
+                    'needs_database': needs_database,
                 }
                 print(f"[MANAGER] Project scope detected from plan: {self.project_scope}")
         except Exception as e:
@@ -12223,7 +13476,8 @@ export default {comp_name};
             if self.project_scope['needs_frontend']:
                 self._execute_frontend_coding()
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
-                self._execute_code_validation()
+                self._execute_missing_files_regeneration()
+                self._execute_compile_fixer_pass()
                 self._execute_testing_loop()
             self._execute_verification("")  # Empty prompt for resume
         elif phase == "BACKEND_CODING":
@@ -12232,19 +13486,22 @@ export default {comp_name};
             if self.project_scope['needs_frontend']:
                 self._execute_frontend_coding()
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
-                self._execute_code_validation()
+                self._execute_missing_files_regeneration()
+                self._execute_compile_fixer_pass()
                 self._execute_testing_loop()
             self._execute_verification("")
         elif phase == "FRONTEND_CODING":
             if self.project_scope['needs_frontend']:
                 self._execute_frontend_coding()
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
-                self._execute_code_validation()
+                self._execute_missing_files_regeneration()
+                self._execute_compile_fixer_pass()
                 self._execute_testing_loop()
             self._execute_verification("")
         elif phase == "CODE_VALIDATION":
             if self.project_scope['needs_backend'] or self.project_scope['needs_frontend']:
-                self._execute_code_validation()
+                self._execute_missing_files_regeneration()
+                self._execute_compile_fixer_pass()
                 self._execute_testing_loop()
             self._execute_verification("")
         elif phase == "TESTING":

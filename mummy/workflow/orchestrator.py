@@ -24,6 +24,8 @@ from typing import Dict, Any, Optional, List, Callable
 from datetime import datetime
 from string import Template
 
+import concurrent.futures
+
 from .state_machine import (
     WorkflowState,
     FrontendPhase,
@@ -131,10 +133,11 @@ class WorkflowOrchestrator:
             self._generation_tracker = None
         
         # Project scope (frontend-only, backend-only, or full-stack)
+        # Default: frontend-only. Backend enabled only when prompt says so.
         self.project_scope = {
-            'needs_backend': True,
+            'needs_backend': False,
             'needs_frontend': True,
-            'needs_database': True
+            'needs_database': False
         }
         self.all_materialized_files = set()
         
@@ -220,12 +223,16 @@ class WorkflowOrchestrator:
             # Transition to planning
             self._state_machine.transition_to(WorkflowState.PLANNING)
             
-            # Phase 0: Requirement Analysis
-            self._execute_requirements_analysis(user_prompt)
-            self._state_machine.transition_to(WorkflowState.COMPETITIVE_RESEARCH)
-            
-            # Phase 0.5: Competitive Research
-            self._execute_competitive_research()
+            # Phase 0 & 0.5: Requirements Analysis + Competitive Research (PARALLEL)
+            # These are independent and can run in parallel for 2x speedup
+            use_parallel_research = self.config.get('system', {}).get('use_parallel_research', True)
+            if use_parallel_research:
+                print("[ORCHESTRATOR] Running Requirements Analysis + Competitive Research in PARALLEL...")
+                self._execute_parallel_research(user_prompt)
+            else:
+                self._execute_requirements_analysis(user_prompt)
+                self._state_machine.transition_to(WorkflowState.COMPETITIVE_RESEARCH)
+                self._execute_competitive_research()
             self._state_machine.transition_to(WorkflowState.PLANNING)
             
             # Phase 1: Planning
@@ -244,62 +251,26 @@ class WorkflowOrchestrator:
                 self._execute_design_research()
             self._state_machine.transition_to(WorkflowState.BACKEND_CODING)
             
-            # Phase 4: Backend Coding
-            if self.project_scope['needs_backend']:
-                self._execute_backend_coding()
-                # Install backend dependencies immediately after generation
-                backend_path = self.project_root / "backend"
-                if backend_path.exists() and (backend_path / "package.json").exists():
-                    print("[ORCHESTRATOR] Installing backend dependencies...")
-                    try:
-                        result = subprocess.run(
-                            ["npm", "install"],
-                            cwd=str(backend_path),
-                            capture_output=True,
-                            text=True,
-                            timeout=300
-                        )
-                        if result.returncode == 0:
-                            print("[ORCHESTRATOR] ✅ Backend dependencies installed")
-                        else:
-                            print(f"[ORCHESTRATOR] Retrying with --legacy-peer-deps...")
-                            subprocess.run(
-                                ["npm", "install", "--legacy-peer-deps"],
-                                cwd=str(backend_path),
-                                timeout=300
-                            )
-                            print("[ORCHESTRATOR] ✅ Backend dependencies installed with --legacy-peer-deps")
-                    except Exception as e:
-                        print(f"[ORCHESTRATOR] ⚠️ Backend dependency installation failed: {e}")
-            self._state_machine.transition_to(WorkflowState.FRONTEND_CODING)
+            # Phase 4 & 5: Backend + Frontend Coding (PARALLEL for full-stack projects)
+            # This can save 50%+ time for full-stack projects!
+            use_parallel_coding = self.config.get('system', {}).get('use_parallel_frontend_backend', True)
             
-            # Phase 5: Frontend Coding
-            if self.project_scope['needs_frontend']:
-                self._execute_frontend_coding()
-                # Install frontend dependencies immediately after generation
-                frontend_path = self.project_root / "frontend"
-                if frontend_path.exists() and (frontend_path / "package.json").exists():
-                    print("[ORCHESTRATOR] Installing frontend dependencies...")
-                    try:
-                        result = subprocess.run(
-                            ["npm", "install"],
-                            cwd=str(frontend_path),
-                            capture_output=True,
-                            text=True,
-                            timeout=300
-                        )
-                        if result.returncode == 0:
-                            print("[ORCHESTRATOR] ✅ Frontend dependencies installed")
-                        else:
-                            print(f"[ORCHESTRATOR] Retrying with --legacy-peer-deps...")
-                            subprocess.run(
-                                ["npm", "install", "--legacy-peer-deps"],
-                                cwd=str(frontend_path),
-                                timeout=300
-                            )
-                            print("[ORCHESTRATOR] ✅ Frontend dependencies installed with --legacy-peer-deps")
-                    except Exception as e:
-                        print(f"[ORCHESTRATOR] ⚠️ Frontend dependency installation failed: {e}")
+            if self.project_scope['needs_backend'] and self.project_scope['needs_frontend'] and use_parallel_coding:
+                print("\n" + "="*60)
+                print("[ORCHESTRATOR] ⚡ PARALLEL MODE: Backend + Frontend coding simultaneously!")
+                print("="*60 + "\n")
+                self._execute_parallel_coding()
+            else:
+                # Sequential execution for single-stack or when parallel disabled
+                if self.project_scope['needs_backend']:
+                    self._execute_backend_coding()
+                self._state_machine.transition_to(WorkflowState.FRONTEND_CODING)
+                if self.project_scope['needs_frontend']:
+                    self._execute_frontend_coding()
+            
+            # Install dependencies in parallel (non-blocking background threads)
+            self._install_dependencies_parallel()
+            
             self._state_machine.transition_to(WorkflowState.CODE_VALIDATION)
             
             # Phase 6: Code Validation
@@ -338,23 +309,39 @@ class WorkflowOrchestrator:
             return self._generate_failure_report(WorkflowException(f"Unexpected error: {str(e)}"))
     
     def _detect_project_scope(self, user_prompt: str) -> Dict[str, Any]:
-        """Detect project scope from user prompt"""
-        # Get backend scope
+        """Detect project scope from user prompt.
+
+        Rule: frontend-only by default.  Backend is added only when the prompt
+        explicitly mentions backend technology or requests a full-stack build.
+        """
+        # Get backend scope (already uses the new frontend-first logic)
         backend_scope = detect_backend_scope(user_prompt)
-        
+
+        # Determine frontend: True by default, False only for backend-only phrases
+        prompt_lower = user_prompt.lower()
+        backend_only_keywords = [
+            'backend only', 'back-end only', 'api only', 'server only',
+            'just backend', 'just back-end', 'only backend', 'only back-end',
+            'no frontend', 'no front-end', 'without frontend', 'without front-end',
+        ]
+        needs_frontend = not any(kw in prompt_lower for kw in backend_only_keywords)
+
         # Get tech stack
         tech_stack = detect_tech_stack(user_prompt)
-        
+
         # Get multipage requirement
         is_multipage = detect_multipage_requirement(user_prompt)
-        
-        return {
+
+        scope = {
             'needs_backend': backend_scope['needs_backend'],
-            'needs_frontend': True,  # Default to frontend
+            'needs_frontend': needs_frontend,
             'needs_database': backend_scope['needs_database'],
             'tech_stack': tech_stack,
-            'is_multipage': is_multipage
+            'is_multipage': is_multipage,
         }
+        print(f"[ORCHESTRATOR] Scope → backend={scope['needs_backend']}, "
+              f"frontend={scope['needs_frontend']}, database={scope['needs_database']}")
+        return scope
     
     def _validate_workflow_prerequisites(self) -> Dict[str, Any]:
         """Validate workflow prerequisites before execution"""
@@ -429,6 +416,248 @@ class WorkflowOrchestrator:
             raise WorkflowException("Competitive research failed: COMPETITIVE_ANALYSIS.md not created")
         
         self.save_checkpoint()
+    
+    def _execute_parallel_research(self, user_prompt: str):
+        """Execute requirements analysis and competitive research in PARALLEL.
+        
+        This typically saves 30-60 seconds as both analyses run simultaneously.
+        """
+        print("[ORCHESTRATOR] ⚡ PARALLEL: Requirements Analysis + Competitive Research...")
+        
+        results = {}
+        errors = []
+        
+        def run_requirements():
+            """Execute requirements analysis"""
+            try:
+                print("[ORCHESTRATOR] → Starting Requirements Analysis...")
+                inputs = {"prompt": user_prompt}
+                self.invoke_agent(agent_name="requirement_analyst", inputs=inputs)
+                return {"success": True}
+            except Exception as e:
+                return {"success": False, "error": str(e)}
+        
+        def run_competitive():
+            """Execute competitive research (uses placeholder until requirements ready)"""
+            try:
+                print("[ORCHESTRATOR] → Starting Competitive Research...")
+                # Use prompt directly since requirements may not be ready
+                self.invoke_agent(
+                    agent_name="competitive_researcher",
+                    inputs={"requirements": user_prompt}  # Use prompt as fallback
+                )
+                return {"success": True}
+            except Exception as e:
+                return {"success": False, "error": str(e)}
+        
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            future_req = executor.submit(run_requirements)
+            future_comp = executor.submit(run_competitive)
+            
+            # Wait for both to complete
+            for future, name in [(future_req, "requirements"), (future_comp, "competitive")]:
+                try:
+                    result = future.result(timeout=self.timeout_per_phase)
+                    results[name] = result
+                    if not result.get("success"):
+                        errors.append(f"{name}: {result.get('error', 'Unknown error')}")
+                except Exception as e:
+                    errors.append(f"{name}: {str(e)}")
+        
+        # Check results
+        if errors:
+            print(f"[ORCHESTRATOR] ⚠️ Parallel research warnings: {errors}")
+        
+        # Verify artifacts exist
+        if not self.artifact_manager.artifact_exists("planning/REQUIREMENTS.md"):
+            raise WorkflowException("Parallel research failed: REQUIREMENTS.md not created")
+        
+        print("[ORCHESTRATOR] ✅ Parallel research complete!")
+        self.save_checkpoint()
+    
+    def _execute_parallel_coding(self):
+        """Execute backend and frontend coding in PARALLEL.
+        
+        This can save 50%+ time for full-stack projects!
+        Both backend and frontend generation run simultaneously.
+        """
+        print("[ORCHESTRATOR] ⚡ PARALLEL CODING: Backend + Frontend simultaneously...")
+        
+        # Prepare shared context
+        architecture = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
+        design = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md")
+        project_plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
+        tech_stack = self.project_scope.get('tech_stack', {})
+        is_multipage = self.project_scope.get('is_multipage', False)
+        project_description = self.project_scope.get('description', '') or self._user_prompt
+        
+        backend_files = set()
+        frontend_files = set()
+        backend_error = None
+        frontend_error = None
+        
+        def run_backend():
+            """Execute backend coding"""
+            nonlocal backend_files, backend_error
+            try:
+                print("[ORCHESTRATOR] → Backend coding started...")
+                use_multi_phase = self.config.get('system', {}).get('use_multi_phase_backend', True)
+                use_parallel = self.config.get('system', {}).get('use_parallel_backend_phases', True)
+                
+                executor = BackendPhaseExecutor(
+                    project_root=self.project_root,
+                    artifact_manager=self.artifact_manager,
+                    ai_interface=self.ai_interface,
+                    config=self.config,
+                    timeout_per_phase=self.timeout_per_phase,
+                    backend_subdir=self.config.get('templates', {}).get('backend_subdir', 'backend'),
+                    generation_tracker=self._generation_tracker
+                )
+                
+                if use_multi_phase:
+                    result = executor.execute_multi_phase(
+                        architecture=architecture,
+                        design=design,
+                        tech_stack=tech_stack,
+                        progress_callback=self._report_progress,
+                        enable_parallel=use_parallel,
+                        project_description=project_description
+                    )
+                else:
+                    result = executor.execute_single_phase(
+                        architecture=architecture,
+                        design=design,
+                        tech_stack=tech_stack
+                    )
+                
+                backend_files = executor.all_materialized_files
+                print("[ORCHESTRATOR] ✅ Backend coding complete!")
+                return True
+            except Exception as e:
+                backend_error = str(e)
+                print(f"[ORCHESTRATOR] ❌ Backend coding error: {e}")
+                return False
+        
+        def run_frontend():
+            """Execute frontend coding"""
+            nonlocal frontend_files, frontend_error
+            try:
+                print("[ORCHESTRATOR] → Frontend coding started...")
+                use_multi_phase = self.config.get('system', {}).get('use_multi_phase_frontend', True)
+                
+                executor = FrontendPhaseExecutor(
+                    project_root=self.project_root,
+                    artifact_manager=self.artifact_manager,
+                    ai_interface=self.ai_interface,
+                    skills_manager=self.skills_manager,
+                    config=self.config,
+                    timeout_per_phase=self.timeout_per_phase,
+                    frontend_subdir=self.config.get('templates', {}).get('frontend_subdir', 'frontend'),
+                    generation_tracker=self._generation_tracker
+                )
+                
+                # Get API integration if backend is generating simultaneously
+                api_contract = None
+                frontend_api_integration = None
+                
+                if use_multi_phase:
+                    result = executor.execute_multi_phase(
+                        project_plan=project_plan,
+                        architecture=architecture,
+                        design=design,
+                        tech_stack=tech_stack,
+                        is_multipage=is_multipage,
+                        needs_backend=self.project_scope['needs_backend'],
+                        api_contract=api_contract,
+                        frontend_api_integration=frontend_api_integration,
+                        progress_callback=self._report_progress
+                    )
+                
+                frontend_files = executor.all_materialized_files
+                print("[ORCHESTRATOR] ✅ Frontend coding complete!")
+                return True
+            except Exception as e:
+                frontend_error = str(e)
+                print(f"[ORCHESTRATOR] ❌ Frontend coding error: {e}")
+                return False
+        
+        # Execute both in parallel
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            future_backend = executor.submit(run_backend)
+            future_frontend = executor.submit(run_frontend)
+            
+            # Wait for both with timeout
+            done, not_done = concurrent.futures.wait(
+                [future_backend, future_frontend],
+                timeout=self.timeout_per_phase * 2,
+                return_when=concurrent.futures.ALL_COMPLETED
+            )
+        
+        # Collect all files
+        self.all_materialized_files.update(backend_files)
+        self.all_materialized_files.update(frontend_files)
+        
+        # Handle errors
+        if backend_error:
+            print(f"[ORCHESTRATOR] ⚠️ Backend error (continuing): {backend_error}")
+        if frontend_error:
+            print(f"[ORCHESTRATOR] ⚠️ Frontend error (continuing): {frontend_error}")
+        
+        self.save_checkpoint()
+        self._generate_materialized_files_report()
+        
+        print(f"[ORCHESTRATOR] ⚡ PARALLEL CODING COMPLETE!")
+        print(f"[ORCHESTRATOR]   Backend files: {len(backend_files)}")
+        print(f"[ORCHESTRATOR]   Frontend files: {len(frontend_files)}")
+    
+    def _install_dependencies_parallel(self):
+        """Install npm dependencies for frontend and backend in PARALLEL.
+        
+        Runs in background threads so the workflow can continue.
+        """
+        print("[ORCHESTRATOR] ⚡ Installing dependencies in parallel (background)...")
+        
+        def install_npm(path: Path, name: str):
+            """Install npm dependencies for a directory"""
+            if not path.exists() or not (path / "package.json").exists():
+                return
+            
+            print(f"[ORCHESTRATOR] → Installing {name} dependencies...")
+            try:
+                result = subprocess.run(
+                    ["npm", "install"],
+                    cwd=str(path),
+                    capture_output=True,
+                    text=True,
+                    timeout=300
+                )
+                if result.returncode == 0:
+                    print(f"[ORCHESTRATOR] ✅ {name} dependencies installed")
+                else:
+                    # Retry with legacy-peer-deps
+                    subprocess.run(
+                        ["npm", "install", "--legacy-peer-deps"],
+                        cwd=str(path),
+                        capture_output=True,
+                        timeout=300
+                    )
+                    print(f"[ORCHESTRATOR] ✅ {name} dependencies installed (legacy)")
+            except Exception as e:
+                print(f"[ORCHESTRATOR] ⚠️ {name} npm install failed: {e}")
+        
+        # Run installations in parallel
+        backend_path = self.project_root / "backend"
+        frontend_path = self.project_root / "frontend"
+        
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            futures = []
+            if self.project_scope.get('needs_backend') and backend_path.exists():
+                futures.append(executor.submit(install_npm, backend_path, "Backend"))
+            if self.project_scope.get('needs_frontend') and frontend_path.exists():
+                futures.append(executor.submit(install_npm, frontend_path, "Frontend"))
+            
+            # Wait for all installations to complete
+            concurrent.futures.wait(futures, timeout=600)
     
     def _execute_planning(self, user_prompt: str):
         """Execute planning phase with retry logic"""
@@ -1128,7 +1357,61 @@ frozen_at: auto
         return errors[:20]
     
     def _execute_bug_fix_loop(self, test_report: str, errors: List[Dict[str, Any]] = None):
-        """Execute a single bug-fix iteration"""
+        """Execute a single bug-fix iteration using OPTIMIZED parallel fixing.
+        
+        Uses CodebaseFixer with FastFixer (instant pattern-based fixes) + parallel LLM fixes.
+        This is MUCH faster than the old bug_analysis → fix_planner → fixer pipeline!
+        """
+        # Check if we should use the optimized fixer
+        use_fast_fixer = self.config.get('system', {}).get('use_fast_fixer', True)
+        
+        if use_fast_fixer and errors:
+            # Use the optimized CodebaseFixer with FastFixer
+            try:
+                from ..core.codebase_fixer import CodebaseFixer
+                
+                print("[ORCHESTRATOR] ⚡ Using OPTIMIZED parallel fixer...")
+                
+                # Initialize the optimized fixer
+                max_parallel_llm = self.config.get('system', {}).get('max_parallel_fixer_llm', 3)
+                fixer = CodebaseFixer(
+                    project_root=self.project_root,
+                    ai_interface=self.ai_interface,
+                    config=self.config,
+                    max_tool_rounds=20,
+                )
+                
+                # Batch fix all errors with parallel processing
+                fix_result = fixer.batch_fix_errors(
+                    errors=errors,
+                    codebase_summary=self._read_project_codebase(max_files=50, max_file_size=5000),
+                    max_parallel_llm=max_parallel_llm
+                )
+                
+                # Log results
+                print(f"[ORCHESTRATOR] ⚡ Fast-fixed: {len(fix_result.get('fast_fixed', []))} errors")
+                print(f"[ORCHESTRATOR] 🤖 LLM-fixed: {len(fix_result.get('llm_fixed', []))} files")
+                print(f"[ORCHESTRATOR] Total fixed: {fix_result.get('fixed', 0)}/{len(errors)}")
+                
+                # Save fix report
+                fix_summary = f"# Fix Results\n\n"
+                fix_summary += f"- **Total Errors**: {len(errors)}\n"
+                fix_summary += f"- **Fixed**: {fix_result.get('fixed', 0)}\n"
+                fix_summary += f"- **Failed**: {fix_result.get('failed', 0)}\n\n"
+                fix_summary += f"## Fast Fixes (instant)\n"
+                for ff in fix_result.get('fast_fixed', [])[:10]:
+                    fix_summary += f"- {ff.get('fix', 'N/A')[:100]}\n"
+                fix_summary += f"\n## LLM Fixes\n"
+                for lf in fix_result.get('llm_fixed', []):
+                    fix_summary += f"- {lf.get('file', 'N/A')}: {lf.get('count', 0)} errors\n"
+                
+                self.artifact_manager.write_artifact("debugging/FIX_REPORT.md", fix_summary)
+                return
+                
+            except Exception as e:
+                print(f"[ORCHESTRATOR] ⚠️ Optimized fixer failed, falling back to classic: {e}")
+        
+        # Fallback: Classic pipeline (bug_analysis → fix_planner → fixer)
         # Write errors to a structured file
         if errors:
             error_summary = "# Errors Found During Testing\n\n"

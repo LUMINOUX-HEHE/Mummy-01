@@ -5,6 +5,7 @@ system:
   max_fix_iterations: 5
   confidence_threshold: 0.8
   timeout_per_phase: 300  # Reduced from 600s (5 min per phase)
+  enable_streaming: true  # Show output as it generates (feels faster)
   max_phase_retries: 2
   phase_retry_delay: 5
   # Multi-phase generation - solves token limit issues
@@ -30,10 +31,42 @@ system:
   # instead of outputting code in markdown blocks for regex extraction.
   # Falls back to markdown extraction if the model doesn't support tool use.
   use_tool_based_generation: true
+  
+  # === PARALLEL EXECUTION OPTIMIZATIONS ===
+  # These settings significantly speed up full-stack project generation
+  
+  # Run frontend and backend coding in PARALLEL for full-stack projects
+  # Can save 50%+ time! Both generation pipelines run simultaneously.
+  # Requires different API keys or providers for backend/frontend to avoid rate limits.
+  use_parallel_frontend_backend: true
+  
+  # Run requirements analysis and competitive research in PARALLEL
+  # Saves ~30-60 seconds during early planning phases
+  use_parallel_research: true
+  
+  # Skip competitive research phase entirely (faster for simple projects)
+  skip_competitive_research: true
+  
+  # Skip design research phase (saves 3-5 min for simple frontend projects)
+  # Uses default design system instead of AI-generated one
+  skip_design_research: true
+  
+  # Maximum parallel LLM calls during batch error fixing
+  # Higher = faster but may hit rate limits. Recommended: 2-4
+  max_parallel_fixer_llm: 3
+  
+  # Run npm install in background threads (non-blocking)
+  # Allows workflow to continue while dependencies install
+  use_background_npm_install: true
+  
+  # Use optimized FastFixer for pattern-based instant fixes
+  # Handles ~80% of common TypeScript errors without LLM calls
+  use_fast_fixer: true
 
 # Skills Configuration
 # Controls how many skills are loaded per agent to reduce token usage
 skills:
+  enabled: false  # TEMPORARILY DISABLED - Set to true to re-enable skill learning
   max_skills_per_agent: 10  # Reduced from 20 to speed up frontend phases
   max_content_chars: 2000   # Max chars per skill content
   min_score_threshold: 1.0  # Minimum relevance score to include a skill
@@ -46,48 +79,47 @@ skills:
 agents:
   planner:
     provider: "nvidia"
-    model: "nvidia/nemotron-3-nano-30b-a3b"
+    model: "qwen/qwen2.5-coder-7b-instruct"
     max_tokens: 16000
     temperature: 0.5
   
   requirement_analyst:
     provider: "nvidia"
-    model: "nvidia/nemotron-3-nano-30b-a3b"
-    max_tokens: 8000
+    model: "qwen/qwen2.5-coder-7b-instruct"
+    max_tokens: 4000
     temperature: 0.3
   
   competitive_researcher:
     provider: "nvidia"
-    model: "meta/llama-3.1-70b-instruct"
-    max_tokens: 4000
+    model: "qwen/qwen2.5-coder-7b-instruct"
+    max_tokens: 2000
     temperature: 0.6
   
   architecture:
     provider: "nvidia"
-    model: "nvidia/nemotron-3-nano-30b-a3b"
+    model: "qwen/qwen2.5-coder-7b-instruct"
     max_tokens: 16000
     temperature: 0.05
   
   design_research:
     provider: "nvidia"
-    model: "nvidia/nemotron-3-nano-30b-a3b"
+    model: "qwen/qwen2.5-coder-7b-instruct"
     max_tokens: 16000
     temperature: 0.7
   
   backend_coding:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen2.5-coder-7b-instruct"
     max_tokens: 12000
     temperature: 0
   
   frontend_coding:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen2.5-coder-7b-instruct"
     max_tokens: 8000
     temperature: 0
   
   # Multi-phase frontend agents (used when use_multi_phase_frontend: true)
-  # Using NVIDIA z-ai/glm4.7 - direct API calls without OpenRouter fallback
   frontend_project_setup:
     provider: "nvidia"
     model: "minimaxai/minimax-m2.5"
@@ -278,37 +310,37 @@ agents:
   
   fixer:
     provider: "nvidia"
-    model: "meta/llama-3.1-70b-instruct"
+    model: "minimaxai/minimax-m2.5"
     max_tokens: 16000
     temperature: 0
   
   verifier:
     provider: "nvidia"
-    model: "qwen/qwen3-coder-480b-a35b-instruct"
+    model: "minimaxai/minimax-m2.5"
     max_tokens: 4000
     temperature: 0
   
   error_analyzer:
     provider: "nvidia"
-    model: "qwen/qwen3-coder-480b-a35b-instruct"
+    model: "minimaxai/minimax-m2.5"
     max_tokens: 4000
     temperature: 0.05
   
   gitignore_generator:
-    provider: "openrouter"
-    model: "arcee-ai/trinity-large-preview:free"
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
     max_tokens: 1000
     temperature: 0.1
   
   knowledge_harvester:
-    provider: "openrouter"
-    model: "arcee-ai/trinity-large-preview:free"
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
     max_tokens: 4000
     temperature: 0.2
   
   readme_generator:
-    provider: "openrouter"
-    model: "arcee-ai/trinity-large-preview:free"
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
     max_tokens: 6000
     temperature: 0.3
 

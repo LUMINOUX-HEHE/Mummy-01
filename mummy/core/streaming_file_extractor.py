@@ -70,6 +70,8 @@ class StreamingFileExtractor:
         # Results
         self.materialized_files: List[str] = []
         self._written_paths: Set[str] = set()  # Avoid duplicates
+        self._pending_files: Set[str] = set()  # Files detected but not yet complete
+        self._started_files: Set[str] = set()  # Files that have shown "Creating..."
         
         # Stats
         self.chunks_received = 0
@@ -77,6 +79,7 @@ class StreamingFileExtractor:
         self.start_time = time.time()
         self._last_progress_time = time.time()
         self._progress_printed = False
+        self._creating_printed = False  # Track if we printed a "Creating..." message recently
 
     @staticmethod
     def _strip_think_blocks(text: str) -> str:
@@ -99,7 +102,13 @@ class StreamingFileExtractor:
             self._buffer = self._strip_think_blocks(self._buffer)
         self.total_chars += len(chunk)
         
-        # Show real-time streaming progress to user
+        # Detect file starts early (before content is complete) to show "Creating..." first
+        self._detect_file_starts()
+        
+        # Try to extract any newly completed file blocks
+        self._extract_completed_blocks()
+        
+        # Show real-time streaming progress to user (AFTER creating messages)
         now = time.time()
         if now - self._last_progress_time >= 3.0:
             elapsed = now - self.start_time
@@ -117,9 +126,82 @@ class StreamingFileExtractor:
                 pass
             self._last_progress_time = now
             self._progress_printed = True
+
+    def _detect_file_starts(self):
+        """
+        Detect file path markers early in the stream to show 'Creating...' 
+        BEFORE the streaming content appears.
         
-        # Try to extract any newly completed file blocks
-        self._extract_completed_blocks()
+        This scans for File: markers that haven't been announced yet and
+        calls file_started() to display 'Creating...' immediately.
+        """
+        # Pattern to detect File: markers in various formats
+        file_start_patterns = [
+            # HTML comment format: <!-- File: path -->
+            re.compile(r'<!--\s*File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*-->', re.IGNORECASE),
+            # Block comment format: /* File: path */
+            re.compile(r'/\*\s*File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*\*/', re.IGNORECASE),
+            # Line comment format: // File: path or # File: path
+            re.compile(r'(?://|#)\s*File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})', re.IGNORECASE),
+            # Markdown format: **File: path** or just the path before code block
+            re.compile(r'(?:\*\s*)?(?:File:\s*)?`?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})`?\s*\n\s*```', re.IGNORECASE),
+            # OPERATION format: OPERATION: WRITE_FILE FILE: path
+            re.compile(r'OPERATION:\s*WRITE_FILE\s+FILE:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})', re.IGNORECASE),
+            # Multi-file format: File: path\n====
+            re.compile(r'File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*\n={2,}', re.IGNORECASE),
+        ]
+        
+        for pattern in file_start_patterns:
+            for match in pattern.finditer(self._buffer):
+                path = match.group(1).strip()
+                
+                # Apply frontend prefix if needed
+                if self.is_frontend_phase:
+                    if not (path.startswith(f'{self.frontend_subdir}/') or 
+                            path.startswith(f'{self.frontend_subdir}\\')):
+                        if path.startswith('src/') or path.startswith('src\\'):
+                            path = f"{self.frontend_subdir}/{path}"
+                        else:
+                            path = f"{self.frontend_subdir}/{path}"
+                
+                display_path = path.replace('\\', '/')
+                
+                # Skip if already started or written
+                if display_path in self._started_files or path in self._written_paths:
+                    continue
+                
+                # Check if this file is in a complete block (if so, skip early announcement)
+                # We'll let _extract_completed_blocks handle it
+                if self._is_file_complete_in_buffer(path):
+                    continue
+                
+                # Signal tracker: file started
+                if self.tracker:
+                    try:
+                        # Clear any streaming progress line first
+                        if self._progress_printed:
+                            try:
+                                print("\r" + " " * 80 + "\r", end="", flush=True)
+                            except Exception:
+                                pass
+                            self._progress_printed = False
+                        
+                        self.tracker.file_started(display_path)
+                        self._started_files.add(display_path)
+                        self._creating_printed = True
+                    except Exception:
+                        pass
+    
+    def _is_file_complete_in_buffer(self, path: str) -> bool:
+        """Check if a file's code block is complete (has closing ```)."""
+        # Simple check: find the file marker and see if there's a closing ``` after it
+        path_pattern = re.escape(path.replace('\\', '/'))
+        # Look for file marker followed by content and closing ```
+        complete_pattern = re.compile(
+            rf'(?:File:\s*{path_pattern}|{path_pattern}).*?```.*?```',
+            re.IGNORECASE | re.DOTALL
+        )
+        return bool(complete_pattern.search(self._buffer))
 
     def _extract_completed_blocks(self):
         """
@@ -303,7 +385,8 @@ class StreamingFileExtractor:
         content = re.sub(r'\n\s*```\s*[\w\-]*\s*$', '', content)  # Remove trailing ``` with language specifier
         content = content.rstrip()  # Final cleanup of whitespace
         
-        display_path = rel_path.replace('\\', '/')        
+        display_path = rel_path.replace('\\', '/')
+        
         # Clear streaming progress line before file output
         if self._progress_printed:
             try:
@@ -311,10 +394,12 @@ class StreamingFileExtractor:
             except Exception:
                 pass
             self._progress_printed = False
-        # Signal tracker: file started
-        if self.tracker:
+        
+        # Signal tracker: file started (if not already signaled early)
+        if self.tracker and display_path not in self._started_files:
             try:
                 self.tracker.file_started(display_path)
+                self._started_files.add(display_path)
             except Exception:
                 pass
         

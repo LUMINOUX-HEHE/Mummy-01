@@ -160,6 +160,25 @@ class SkillsManager:
             cache_maxsize: Maximum number of skills to cache (default: 100)
             cache_ttl: Cache TTL in seconds (default: 3600 = 1 hour)
         """
+        # Check if skills are enabled FIRST - skip expensive loading if disabled
+        self._enabled = True
+        try:
+            import yaml
+            config_path = Path(__file__).parent / "config.yaml"
+            with open(config_path, 'r', encoding='utf-8') as f:
+                config = yaml.safe_load(f)
+            self._enabled = config.get('skills', {}).get('enabled', True)
+        except Exception:
+            pass  # Assume enabled if config can't be read
+        
+        if not self._enabled:
+            print("[SKILLS] Skills Manager DISABLED in config - skipping skill index loading")
+            self.skills_index = []
+            self._context_patterns = {}
+            self._learned_skills_cache = TTLCache(maxsize=1, ttl=1)
+            self._stats = {'skills_loaded': 0, 'skills_failed': 0, 'skills_cached': 0}
+            return
+        
         if skills_index_path is None:
             # Use cross-platform path resolution
             skills_index_path = Path(__file__).parent.parent / ".agent" / "skills" / "skills_index.json"
@@ -569,6 +588,11 @@ class SkillsManager:
         Returns:
             Formatted string with learned skills content
         """
+        # Fast check using cached enabled status from __init__
+        if not self._enabled:
+            print("[SKILLS] Skills learning is DISABLED in config.yaml")
+            return ""
+        
         print("[SKILLS] ===============================================")
         print(f"[SKILLS] Getting skills for agent: {agent_name}")
         print(f"[SKILLS] Task preview: {task_text[:100]}...")

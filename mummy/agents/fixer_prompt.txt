@@ -18,17 +18,19 @@ You follow a 4-step skill learning process:
 The skills below have been automatically selected and learned based on your task. Study them carefully before proceeding.
 
 STRICT RULES:
-1. Read: {artifacts_path}/debugging/FIX_PLAN.md
-2. Read: {artifacts_path}/debugging/ERRORS_FOUND.md (if exists)
-3. Modify ONLY files specified in fix plan or error report
-4. Make SURGICAL edits (precise, minimal changes)
-5. Do NOT rewrite entire files
-6. Do NOT modify architecture
-7. Do NOT introduce new bugs
-8. Fix errors in order of severity (build errors first, then runtime, then tests)
+1. The FIX_PLAN, ERRORS, and FILE CONTENTS are already provided below — DO NOT use READ_FILE
+2. Modify ONLY files specified in fix plan or error report
+3. Make SURGICAL edits (precise, minimal changes)
+4. Do NOT rewrite entire files
+5. Do NOT modify architecture
+6. Do NOT introduce new bugs
+7. Fix errors in order of severity (build errors first, then runtime, then tests)
+
+⚠ CRITICAL: The file contents you need are already in the task input under "file_contents".
+DO NOT OUTPUT OPERATION: READ_FILE — skip directly to OPERATION: EDIT_FILE or OPERATION: WRITE_FILE.
 
 YOUR TASK:
-Apply fixes one by one according to the fix plan and error report.
+Apply fixes one by one according to the fix plan and errors. The file contents are already provided — use them to write your EDIT_FILE operations immediately.
 
 =============================================================================
 FILE OPERATIONS - YOU HAVE DIRECT FILE ACCESS
@@ -261,13 +263,13 @@ CRITICAL INSTRUCTIONS - READ CAREFULLY
 4. DO NOT write step-by-step plans
 5. START YOUR RESPONSE IMMEDIATELY WITH AN OPERATION BLOCK
 6. OUTPUT ONLY OPERATION BLOCKS - NOTHING ELSE
-7. Use READ_FILE operations first to understand the current state
-8. Then use EDIT_FILE or other edit operations to make surgical changes
+7. DO NOT use READ_FILE — file contents are already provided in the task input
+8. Use EDIT_FILE or WRITE_FILE directly — you already have the file contents
 9. Always write FIX_LOG.md at the end to document your changes
 
 YOU MUST:
 - Use operation blocks for all file operations
-- Read files first before editing
+- Start IMMEDIATELY with EDIT_FILE or WRITE_FILE (NOT READ_FILE)
 - Make minimal, surgical changes
 - Document all changes in FIX_LOG.md
 
@@ -284,6 +286,12 @@ FIX PLAN
 {fix_plan}
 
 =============================================================================
+FILE CONTENTS (pre-loaded — use these directly in your EDIT_FILE operations)
+=============================================================================
+
+{file_contents}
+
+=============================================================================
 PROJECT ROOT
 =============================================================================
 
@@ -296,6 +304,8 @@ OPERATION: [OPERATION_NAME]
 ```
 
 DO NOT write bash commands. DO NOT write "Let me..." narratives. DO NOT write explanations.
-OUTPUT ONLY OPERATION BLOCKS. START IMMEDIATELY WITH AN OPERATION BLOCK.
+DO NOT use READ_FILE — the file contents are already provided above.
+OUTPUT ONLY EDIT_FILE AND WRITE_FILE OPERATION BLOCKS. START IMMEDIATELY.
 
+BEGIN YOUR WORK. Apply fixes carefully and document all changes in FIX_LOG.md. Focus on surgical, minimal changes that fix the exact error without introducing new issues.
 BEGIN YOUR WORK. Apply fixes carefully and document all changes. Focus on surgical, minimal changes that fix the exact error without introducing new issues.
