@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import subprocess
 import time
@@ -1900,9 +1901,10 @@ class CodebaseFixer:
             self._current_attempt.api_rounds = round_num + 1
             print(f"[CODEBASE-FIXER] Round {round_num + 1}/{self.max_tool_rounds}...")
 
-            # Retry loop with exponential backoff for rate limits
-            max_retries = 3
-            retry_delay = 2
+            # Retry loop with exponential backoff + jitter for rate limits
+            max_retries = 5  # Increased from 3 to allow more recovery time
+            base_delay = 5  # Start with 5 seconds instead of 2
+            max_delay = 120  # Cap at 2 minutes
             response = None
             
             for retry in range(max_retries + 1):
@@ -1922,9 +1924,11 @@ class CodebaseFixer:
                     # Check if it's a rate limit error
                     if '429' in error_str or 'too many requests' in error_str or 'rate limit' in error_str:
                         if retry < max_retries:
-                            print(f"[CODEBASE-FIXER] ⚠️ Rate limited (429). Retrying in {retry_delay}s... (attempt {retry + 1}/{max_retries + 1})")
-                            time.sleep(retry_delay)
-                            retry_delay *= 2
+                            # Exponential backoff with jitter
+                            jitter = random.uniform(0.5, 1.5)  # Add randomness to avoid thundering herd
+                            adjusted_delay = min(base_delay * (2 ** retry) * jitter, max_delay)
+                            print(f"[CODEBASE-FIXER] ⚠️ Rate limited (429). Retrying in {adjusted_delay:.1f}s... (attempt {retry + 1}/{max_retries + 1})")
+                            time.sleep(adjusted_delay)
                             continue
                         else:
                             print(f"[CODEBASE-FIXER] ✗ Rate limit exceeded after {max_retries + 1} attempts")
@@ -2024,9 +2028,10 @@ class CodebaseFixer:
                 kwargs["top_p"] = 1.0
                 kwargs["timeout"] = max(timeout, 300)
 
-            # Retry loop with exponential backoff for rate limits
-            max_retries = 3
-            retry_delay = 2  # Start with 2 seconds
+            # Retry loop with exponential backoff + jitter for rate limits
+            max_retries = 5  # Increased from 3 to allow more recovery time
+            base_delay = 5  # Start with 5 seconds instead of 2
+            max_delay = 120  # Cap at 2 minutes
             response = None
             
             for retry in range(max_retries + 1):
@@ -2039,9 +2044,11 @@ class CodebaseFixer:
                     # Check if it's a rate limit error (429)
                     if '429' in error_str or 'too many requests' in error_str or 'rate limit' in error_str:
                         if retry < max_retries:
-                            print(f"[CODEBASE-FIXER] ⚠️ Rate limited (429). Retrying in {retry_delay}s... (attempt {retry + 1}/{max_retries + 1})")
-                            time.sleep(retry_delay)
-                            retry_delay *= 2  # Exponential backoff
+                            # Exponential backoff with jitter
+                            jitter = random.uniform(0.5, 1.5)  # Add randomness to avoid thundering herd
+                            adjusted_delay = min(base_delay * (2 ** retry) * jitter, max_delay)
+                            print(f"[CODEBASE-FIXER] ⚠️ Rate limited (429). Retrying in {adjusted_delay:.1f}s... (attempt {retry + 1}/{max_retries + 1})")
+                            time.sleep(adjusted_delay)
                             continue
                         else:
                             print(f"[CODEBASE-FIXER] ✗ Rate limit exceeded after {max_retries + 1} attempts")

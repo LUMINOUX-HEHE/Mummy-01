@@ -290,6 +290,24 @@ class WorkflowResult:
 # Skills Types
 # ============================================================================
 
+class LearningStatus(str, Enum):
+    """Status of skill learning"""
+    NOT_LEARNED = "not_learned"
+    LEARNING = "learning"
+    LEARNED = "learned"
+    NEEDS_REVIEW = "needs_review"
+    MASTERED = "mastered"
+
+
+class LearningSource(Enum):
+    """Source of skill learning"""
+    TASK_CONTEXT = "task_context"
+    MANUAL = "manual"
+    RECOMMENDATION = "recommendation"
+    FEEDBACK = "feedback"
+    AUTO_DISCOVERY = "auto_discovery"
+
+
 @dataclass
 class Skill:
     """Represents a single skill"""

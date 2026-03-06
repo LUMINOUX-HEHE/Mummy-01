@@ -41,6 +41,8 @@ from .types import (
     Skill,
     LearnedSkill,
     SkillScore,
+    LearningStatus,
+    LearningSource,
     
     # Design types
     ColorPalette,
@@ -151,6 +153,16 @@ from .skills_manager_v2 import (
     SkillIndexEntry,
     SkillCacheEntry,
     get_skills_manager_v2,
+    LearningStatus,
+    LearningSource,
+)
+
+from .skill_learning import (
+    SkillLearningEngine,
+    SkillLearningRecord,
+    LearningMetrics,
+    AgentSkillProfile,
+    get_skill_learning_engine,
 )
 
 from .artifact_manager_v2 import (
@@ -164,6 +176,30 @@ from .artifact_manager_v2 import (
     EncryptionType,
     DefaultValidators,
     get_artifact_manager_v2,
+)
+
+# Optimized workflow orchestrator (replaces deprecated workflow_manager.py)
+from .workflow_orchestrator import (
+    WorkflowOrchestrator,
+    WorkflowConfig,
+    PhaseExecutor,
+    PhaseConfig,
+    PhaseContext,
+    PhasePriority,
+    PhaseExecutionResult,
+    ExecutionMode,
+    get_orchestrator,
+    reset_orchestrator,
+)
+
+# Optimized skills caching system
+from .skills_cache import (
+    LRUCache,
+    SkillsCache,
+    CacheEntry,
+    CacheStats,
+    get_skills_cache,
+    reset_skills_cache,
 )
 
 from .file_fixer import (
@@ -205,6 +241,8 @@ __all__ = [
     'Skill',
     'LearnedSkill',
     'SkillScore',
+    'LearningStatus',
+    'LearningSource',
     'ColorPalette',
     'Typography',
     'DesignCandidate',
@@ -273,6 +311,13 @@ __all__ = [
     'SkillLoadingStrategy',
     'SkillIndexEntry',
     'SkillCacheEntry',
+    'LearningStatus',
+    'LearningSource',
+    'SkillLearningEngine',
+    'SkillLearningRecord',
+    'LearningMetrics',
+    'AgentSkillProfile',
+    'get_skill_learning_engine',
     'ArtifactManagerV2',
     'ArtifactStorage',
     'FileSystemStorage',

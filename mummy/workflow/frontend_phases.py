@@ -86,9 +86,27 @@ class FrontendPhaseExecutor:
             except Exception:
                 pass
         
-        # Write the file
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(content, encoding='utf-8')
+        # Write file with error handling and verification
+        write_error = None
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(content, encoding='utf-8')
+            
+            # VERIFICATION: Confirm file was actually written to disk
+            if not file_path.exists():
+                write_error = f"File write reported success but file does not exist at {file_path}"
+        except Exception as e:
+            write_error = str(e)
+        
+        if write_error:
+            print(f"[FRONTEND] ⚠️ Failed to write {display_path}: {write_error}")
+            if self.tracker:
+                try:
+                    self.tracker.file_error(display_path, write_error)
+                except Exception:
+                    pass
+            # DO NOT add to materialized_files if write failed!
+            return
         
         # Signal file creation completed
         if self.tracker:
@@ -161,21 +179,21 @@ class FrontendPhaseExecutor:
                 print(f"[FRONTEND] Streaming extracted {extractor.files_count} files for phase {phase_name} in {extractor.elapsed:.1f}s")
 
             # Comprehensive retry logic — detect all failure modes
-            import re as _re_check
+            import re as re
             content_stripped = content.strip()
-            content_no_think = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', content_stripped)
-            has_any_code_blocks = bool(_re_check.search(r'```[\w+-]*\n', content_no_think))
+            content_no_think = re.sub(r'<think>[\s\S]*?</think>\s*', '', content_stripped)
+            has_any_code_blocks = bool(re.search(r'```[\w+-]*\n', content_no_think))
             
             # Detect READ_FILE-only responses (model confused protocol)
-            has_read_file_ops = bool(_re_check.search(r'OPERATION:\s*READ_FILE', content_no_think))
-            has_write_file_ops = bool(_re_check.search(r'OPERATION:\s*WRITE_FILE', content_no_think))
-            has_file_markers = bool(_re_check.search(r'(?://|#|--|/\*|<!--)\s*File:\s*\S+', content_no_think))
+            has_read_file_ops = bool(re.search(r'OPERATION:\s*READ_FILE', content_no_think))
+            has_write_file_ops = bool(re.search(r'OPERATION:\s*WRITE_FILE', content_no_think))
+            has_file_markers = bool(re.search(r'(?://|#|--|/\*|<!--)\s*File:\s*\S+', content_no_think))
             is_read_file_only = has_read_file_ops and not has_write_file_ops and not has_file_markers
             
             # Collect READ_FILE paths for context injection
             read_file_paths = []
             if has_read_file_ops:
-                read_file_paths = _re_check.findall(
+                read_file_paths = re.findall(
                     r'OPERATION:\s*READ_FILE\s+FILE:\s*([a-zA-Z0-9_\-./\\]+\.\w+)',
                     content_no_think
                 )
@@ -395,8 +413,12 @@ class FrontendPhaseExecutor:
                 validation_errors = self._validate_phase(phase, phase_result)
                 if validation_errors:
                     print(f"[FRONTEND] WARNING: Phase {phase.value} validation issues: {'; '.join(validation_errors)}")
-                    # Try to recover
                     self._recover_phase(phase, validation_errors, phase_context)
+                    validation_errors = self._validate_phase(phase, phase_result)
+                    if validation_errors:
+                        raise WorkflowException(
+                            f"Frontend {phase.value} phase failed validation after recovery: {'; '.join(validation_errors)}"
+                        )
                 
                 # Update context with phase results for next phase
                 phase_context[f"{phase.value}_result"] = phase_result
@@ -411,12 +433,7 @@ class FrontendPhaseExecutor:
                 
             except Exception as e:
                 print(f"[FRONTEND] ERROR in phase {phase.value}: {e}")
-                # PROJECT_SETUP and ARCHITECTURE are critical - cannot continue without them
-                if phase in [FrontendPhase.PROJECT_SETUP, FrontendPhase.ARCHITECTURE]:
-                    raise WorkflowException(f"Frontend {phase.value} phase failed: {str(e)}")
-                else:
-                    print(f"[FRONTEND] Attempting to continue despite phase failure...")
-                    phase_context[f"{phase.value}_result"] = {"success": False, "error": str(e)}
+                raise WorkflowException(f"Frontend {phase.value} phase failed: {str(e)}")
         
         # Generate final manifest combining all phases
         manifest = self._generate_manifest(phase_context)
@@ -483,6 +500,23 @@ class FrontendPhaseExecutor:
 
         # Materialize files from response with tech_stack for extension enforcement
         materialized_files = self._materialize_phase_files(phase, content, tech_stack)
+
+        # CRITICAL FIX: Verify that materialized files actually exist on disk
+        # Streaming extraction may have added files to the list that weren't actually written
+        verified_files = []
+        missing_files = []
+        for file_path in materialized_files:
+            full_path = self.project_root / file_path
+            if full_path.exists():
+                verified_files.append(file_path)
+            else:
+                missing_files.append(file_path)
+        
+        if missing_files:
+            print(f"[FRONTEND] Warning: {len(missing_files)} files in materialized list but not on disk: {missing_files[:5]}...")
+        
+        # Use only verified files
+        materialized_files = verified_files
 
         # FIX 5: Determine success based on files generated
         # Some phases are "optional" and can succeed with 0 files

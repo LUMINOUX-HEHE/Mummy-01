@@ -162,21 +162,21 @@ class BackendPhaseExecutor:
                 print(f"[BACKEND] Streaming extracted {extractor.files_count} files for {phase_name} in {extractor.elapsed:.1f}s")
 
             # Comprehensive retry logic — detect all failure modes
-            import re as _re_check
+            import re as re
             content_stripped = content.strip()
-            content_no_think = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', content_stripped)
-            has_any_code_blocks = bool(_re_check.search(r'```[\w+-]*\n', content_no_think))
+            content_no_think = re.sub(r'<think>[\s\S]*?</think>\s*', '', content_stripped)
+            has_any_code_blocks = bool(re.search(r'```[\w+-]*\n', content_no_think))
             
             # Detect READ_FILE-only responses (model confused protocol)
-            has_read_file_ops = bool(_re_check.search(r'OPERATION:\s*READ_FILE', content_no_think))
-            has_write_file_ops = bool(_re_check.search(r'OPERATION:\s*WRITE_FILE', content_no_think))
-            has_file_markers = bool(_re_check.search(r'(?://|#|--|/\*|<!--)\s*File:\s*\S+', content_no_think))
+            has_read_file_ops = bool(re.search(r'OPERATION:\s*READ_FILE', content_no_think))
+            has_write_file_ops = bool(re.search(r'OPERATION:\s*WRITE_FILE', content_no_think))
+            has_file_markers = bool(re.search(r'(?://|#|--|/\*|<!--)\s*File:\s*\S+', content_no_think))
             is_read_file_only = has_read_file_ops and not has_write_file_ops and not has_file_markers
             
             # Collect READ_FILE paths for context injection
             read_file_paths = []
             if has_read_file_ops:
-                read_file_paths = _re_check.findall(
+                read_file_paths = re.findall(
                     r'OPERATION:\s*READ_FILE\s+FILE:\s*([a-zA-Z0-9_\-./\\]+\.\w+)',
                     content_no_think
                 )
@@ -261,7 +261,7 @@ class BackendPhaseExecutor:
                         return retry_content
                     # If streaming retry failed to extract files, try stripping think blocks
                     if retry_content:
-                        retry_content = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', retry_content)
+                        retry_content = re.sub(r'<think>[\s\S]*?</think>\s*', '', retry_content)
                         if len(retry_content.strip()) > len(content_no_think):
                             print(f"[BACKEND] ✓ Retry produced {len(retry_content)} chars (was {len(content_no_think)})")
                             return retry_content
@@ -283,7 +283,7 @@ class BackendPhaseExecutor:
                     )
                     fallback_content = response.get('content', '')
                     if fallback_content:
-                        fallback_content = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', fallback_content)
+                        fallback_content = re.sub(r'<think>[\s\S]*?</think>\s*', '', fallback_content)
                         if len(fallback_content.strip()) > len(content_no_think):
                             print(f"[BACKEND] ✓ Non-streaming retry produced {len(fallback_content)} chars")
                             return fallback_content
@@ -581,6 +581,251 @@ class BackendPhaseExecutor:
         
         return "Controllers and their service dependencies:\n" + "\n".join(controllers)
     
+    def _extract_services_summary(self, services_files: Dict[str, str]) -> str:
+        """
+        Extract a summary of services and their methods for integration context.
+        
+        CRITICAL for the INTEGRATION phase to understand available business logic!
+        
+        Args:
+            services_files: Dict of file_path -> file_content
+            
+        Returns:
+            Summary string listing all services and their key methods
+        """
+        if not services_files:
+            return "No services generated yet."
+        
+        import re
+        services = []
+        
+        for file_path, content in services_files.items():
+            # Skip non-service files
+            if 'service' not in file_path.lower():
+                continue
+            
+            # Extract service class name
+            service_match = re.search(r'export\s+class\s+(\w+Service)', content)
+            service_name = service_match.group(1) if service_match else 'UnknownService'
+            
+            # Extract public methods
+            # Pattern: async methodName(...args): Promise<Type>
+            methods = re.findall(r'async\s+(\w+)\s*\([^)]*\)\s*(?::\s*Promise<[^>]+>)?', content)
+            
+            # Also look for regular methods
+            if not methods:
+                methods = re.findall(r'(?:public\s+)?(\w+)\s*\([^)]*\)\s*(?::\s*\w+)?', content)
+                # Filter out constructor and lifecycle hooks
+                methods = [m for m in methods if m not in ['constructor', 'ngOnInit', 'ngOnDestroy', 'ngOnChanges']]
+            
+            if methods:
+                services.append(f"- {service_name}: {', '.join(methods[:8])}")
+            else:
+                services.append(f"- {service_name} (no methods found)")
+        
+        if not services:
+            return f"Service files: {', '.join(services_files.keys())}"
+        
+        return "Generated Services:\n" + "\n".join(services)
+    
+    def _extract_security_summary(self, security_files: Dict[str, str]) -> str:
+        """
+        Extract a summary of security components for integration context.
+        
+        CRITICAL for the INTEGRATION phase to understand authentication/authorization!
+        
+        Args:
+            security_files: Dict of file_path -> file_content
+            
+        Returns:
+            Summary string listing all security components
+        """
+        if not security_files:
+            return "No security components generated yet."
+        
+        import re
+        components = []
+        
+        for file_path, content in security_files.items():
+            file_lower = file_path.lower()
+            
+            # Extract guards
+            if 'guard' in file_lower:
+                guard_match = re.search(r'export\s+class\s+(\w+Guard)', content)
+                if guard_match:
+                    components.append(f"- Guard: {guard_match.group(1)}")
+            
+            # Extract strategies (JWT, Local, etc.)
+            if 'strategy' in file_lower:
+                strategy_match = re.search(r'export\s+class\s+(\w+Strategy)', content)
+                if strategy_match:
+                    components.append(f"- Strategy: {strategy_match.group(1)}")
+            
+            # Extract auth service methods
+            if 'auth' in file_lower and 'service' in file_lower:
+                auth_match = re.search(r'export\s+class\s+(\w+AuthService)', content)
+                if auth_match:
+                    methods = re.findall(r'async\s+(\w+)\s*\([^)]*\)', content)
+                    methods_str = ', '.join(methods[:5]) if methods else 'no methods'
+                    components.append(f"- Auth Service: {auth_match.group(1)} ({methods_str})")
+            
+            # Extract decorators
+            decorators = re.findall(r'@(\w+)\s*\(', content)
+            custom_decorators = [d for d in set(decorators) if d not in ['Get', 'Post', 'Put', 'Delete', 'Patch', 'Body', 'Param', 'Query', 'Headers', 'Req', 'Res', 'Next', 'UseGuards', 'UseInterceptors']]
+            if custom_decorators:
+                components.append(f"- Custom decorators in {file_path}: {', '.join(custom_decorators[:5])}")
+        
+        if not components:
+            return f"Security files: {', '.join(security_files.keys())}"
+        
+        return "Security Components:\n" + "\n".join(components)
+    
+    def _extract_entity_types(self, models_files: Dict[str, str]) -> str:
+        """
+        Extract TypeScript interface definitions from entity/model files.
+        
+        CRITICAL for generating shared types for frontend consumption!
+        
+        Args:
+            models_files: Dict of file_path -> file_content
+            
+        Returns:
+            TypeScript interfaces extracted from entities
+        """
+        if not models_files:
+            return "No entity types generated yet."
+        
+        import re
+        interfaces = []
+        
+        for file_path, content in models_files.items():
+            # Skip non-model/entity files
+            if 'model' not in file_path.lower() and 'entity' not in file_path.lower() and 'schema' not in file_path.lower():
+                continue
+            
+            # Extract class name
+            class_match = re.search(r'export\s+class\s+(\w+)', content)
+            if not class_match:
+                continue
+            
+            class_name = class_match.group(1)
+            
+            # Extract properties with types
+            # Pattern: propertyName: Type or @Column() propertyName: Type
+            properties = []
+            
+            # TypeORM style properties
+            typeorm_props = re.findall(
+                r'@Column\s*\([^)]*\)\s*\n\s*(?:public\s+)?(\w+)\s*:\s*(\w+(?:<[^>]+>)?)',
+                content
+            )
+            
+            # Mongoose/Schema style properties
+            mongoose_props = re.findall(
+                r'@Prop\s*\([^)]*\)\s*\n\s*(?:public\s+)?(\w+)\s*:\s*(\w+(?:<[^>]+>)?)',
+                content
+            )
+            
+            # Generic TypeScript properties
+            generic_props = re.findall(
+                r'(?:public\s+)?(\w+)\s*:\s*(string|number|boolean|Date|any|\w+(?:<[^>]+>)?)\s*[;=\n]',
+                content
+            )
+            
+            # Combine all found properties
+            all_props = list(typeorm_props) + list(mongoose_props) + list(generic_props)
+            seen = set()
+            for prop_name, prop_type in all_props:
+                if prop_name not in seen and prop_name not in ['constructor', 'id', '_id']:
+                    seen.add(prop_name)
+                    properties.append(f"  {prop_name}: {prop_type};")
+            
+            if properties:
+                interfaces.append(f"export interface {class_name} {{\n" + "\n".join(properties[:15]) + "\n}")
+            else:
+                interfaces.append(f"// {class_name} - properties not extracted")
+        
+        if not interfaces:
+            return f"Model files: {', '.join(models_files.keys())}"
+        
+        return "\n\n".join(interfaces)
+    
+    def _extract_all_api_endpoints(self, controllers_files: Dict[str, str], routes_files: Dict[str, str]) -> str:
+        """
+        Extract complete API endpoint information with full details.
+        
+        CRITICAL for generating API documentation and typed clients!
+        
+        Args:
+            controllers_files: Dict of file_path -> file_content
+            routes_files: Dict of file_path -> file_content
+            
+        Returns:
+            Detailed endpoint information including methods, paths, and parameters
+        """
+        import re
+        endpoints = []
+        
+        # Process controllers
+        for file_path, content in controllers_files.items():
+            if 'controller' not in file_path.lower():
+                continue
+            
+            # Extract @Controller base path
+            controller_match = re.search(r'@Controller\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)', content)
+            base_path = controller_match.group(1) if controller_match else ''
+            
+            # Extract controller class name
+            class_match = re.search(r'export\s+class\s+(\w+Controller)', content)
+            controller_name = class_match.group(1) if class_match else 'UnknownController'
+            
+            # Extract route handlers with their methods
+            route_patterns = [
+                (r'@Get\s*\(\s*[\'"]([^\'"]*)[\'"]?\s*\)', 'GET'),
+                (r'@Post\s*\(\s*[\'"]([^\'"]*)[\'"]?\s*\)', 'POST'),
+                (r'@Put\s*\(\s*[\'"]([^\'"]*)[\'"]?\s*\)', 'PUT'),
+                (r'@Delete\s*\(\s*[\'"]([^\'"]*)[\'"]?\s*\)', 'DELETE'),
+                (r'@Patch\s*\(\s*[\'"]([^\'"]*)[\'"]?\s*\)', 'PATCH'),
+            ]
+            
+            for pattern, method in route_patterns:
+                for match in re.finditer(pattern, content):
+                    route_path = match.group(1) if match.group(1) else ''
+                    full_path = f"{base_path}/{route_path}".replace('//', '/').rstrip('/')
+                    if not full_path.startswith('/'):
+                        full_path = '/' + full_path
+                    
+                    # Try to find the handler method name
+                    remaining_content = content[match.end():]
+                    handler_match = re.search(r'async\s+(\w+)\s*\(', remaining_content)
+                    handler_name = handler_match.group(1) if handler_match else 'unknown'
+                    
+                    endpoints.append(f"- {method} {full_path} -> {controller_name}.{handler_name}()")
+        
+        # Process routes (Express style)
+        for file_path, content in routes_files.items():
+            if 'route' not in file_path.lower():
+                continue
+            
+            express_patterns = [
+                (r'router\.(get)\s*\(\s*[\'"]([^\'"]+)[\'"]', 'GET'),
+                (r'router\.(post)\s*\(\s*[\'"]([^\'"]+)[\'"]', 'POST'),
+                (r'router\.(put)\s*\(\s*[\'"]([^\'"]+)[\'"]', 'PUT'),
+                (r'router\.(delete)\s*\(\s*[\'"]([^\'"]+)[\'"]', 'DELETE'),
+                (r'router\.(patch)\s*\(\s*[\'"]([^\'"]+)[\'"]', 'PATCH'),
+            ]
+            
+            for pattern, method in express_patterns:
+                for match in re.finditer(pattern, content):
+                    route_path = match.group(2)
+                    full_path = route_path if route_path.startswith('/') else '/' + route_path
+                    endpoints.append(f"- {method} {full_path} (from {file_path})")
+        
+        if not endpoints:
+            return "No API endpoints found."
+        
+        return "API Endpoints:\n" + "\n".join(endpoints)
+    
     def execute_multi_phase(
         self,
         architecture: str,
@@ -642,6 +887,7 @@ class BackendPhaseExecutor:
         try:
             project_setup_result = self._execute_phase(BackendPhase.PROJECT_SETUP, phase_context)
             phase_context["project_setup_result"] = project_setup_result
+            self._validate_phase_or_raise(BackendPhase.PROJECT_SETUP, project_setup_result, phase_context)
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Project Setup", len(project_setup_result.get('materialized_files', [])))
@@ -651,16 +897,41 @@ class BackendPhaseExecutor:
                 progress_callback("backend_coding", 5, "Completed Backend Project Setup")
         except Exception as e:
             print(f"[BACKEND] ERROR in project setup phase: {e}")
-            # Create minimal setup as fallback
-            self._create_backend_project_setup(tech_stack)
-            phase_context["project_setup_result"] = {"success": True, "fallback": True}
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Project Setup", 0)
                 except Exception:
                     pass
+            raise WorkflowException(f"Backend project_setup phase failed: {str(e)}")
         
-        # Phase 1: MODELS (depends on PROJECT_SETUP)
+        # Phase 1: DATABASE (depends on PROJECT_SETUP)
+        print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.DATABASE]['name']} ===")
+        if self.tracker:
+            try:
+                self.tracker.start_phase("backend", "Database Configuration & Setup")
+            except Exception:
+                pass
+        try:
+            database_result = self._execute_phase(BackendPhase.DATABASE, phase_context)
+            phase_context["database_result"] = database_result
+            self._validate_phase_or_raise(BackendPhase.DATABASE, database_result, phase_context)
+            if self.tracker:
+                try:
+                    self.tracker.end_phase("backend", "Database Configuration & Setup", len(database_result.get('materialized_files', [])))
+                except Exception:
+                    pass
+            if progress_callback:
+                progress_callback("backend_coding", 10, "Completed Database Configuration & Setup")
+        except Exception as e:
+            print(f"[BACKEND] ERROR in database phase: {e}")
+            if self.tracker:
+                try:
+                    self.tracker.end_phase("backend", "Database Configuration & Setup", 0)
+                except Exception:
+                    pass
+            raise WorkflowException(f"Backend database phase failed: {str(e)}")
+        
+        # Phase 2: MODELS (depends on PROJECT_SETUP and DATABASE)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.MODELS]['name']} ===")
         print(f"[BACKEND] DEBUG: Starting MODELS phase execution...")
         if self.tracker:
@@ -671,6 +942,7 @@ class BackendPhaseExecutor:
         try:
             models_result = self._execute_phase(BackendPhase.MODELS, phase_context)
             phase_context["models_result"] = models_result
+            self._validate_phase_or_raise(BackendPhase.MODELS, models_result, phase_context)
             print(f"[BACKEND] DEBUG: MODELS phase completed. success={models_result.get('success')}")
             print(f"[BACKEND] DEBUG: MODELS phase files count={len(models_result.get('materialized_files', []))}")
             
@@ -691,13 +963,13 @@ class BackendPhaseExecutor:
                     print(f"[BACKEND] The generated models may not match the project domain!")
             
             if progress_callback:
-                progress_callback("backend_coding", 15, "Completed Data Models & Schemas")
+                progress_callback("backend_coding", 20, "Completed Data Models & Schemas")
         except Exception as e:
             print(f"[BACKEND] DEBUG: MODELS phase EXCEPTION: {type(e).__name__}: {e}")
             print(f"[BACKEND] DEBUG: This will halt all subsequent backend phases!")
             raise WorkflowException(f"Backend models phase failed: {str(e)}")
         
-        # Phase 2: ROUTES (depends on MODELS)
+        # Phase 3: ROUTES (depends on MODELS)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.ROUTES]['name']} ===")
         if self.tracker:
             try:
@@ -707,6 +979,7 @@ class BackendPhaseExecutor:
         try:
             routes_result = self._execute_phase(BackendPhase.ROUTES, phase_context)
             phase_context["routes_result"] = routes_result
+            self._validate_phase_or_raise(BackendPhase.ROUTES, routes_result, phase_context)
             
             # CRITICAL: Validate domain match after routes phase
             # This catches domain drift where routes don't match the project domain
@@ -722,10 +995,10 @@ class BackendPhaseExecutor:
                     self._log_domain_mismatch("ROUTES", project_description, routes_result.get("files", {}))
             
             if progress_callback:
-                progress_callback("backend_coding", 30, "Completed API Routes & Endpoints")
+                progress_callback("backend_coding", 35, "Completed API Routes & Endpoints")
         except Exception as e:
             print(f"[BACKEND] ERROR in routes phase: {e}")
-            phase_context["routes_result"] = {"success": False, "error": str(e)}
+            raise WorkflowException(f"Backend routes phase failed: {str(e)}")
         
         if self.tracker:
             try:
@@ -734,7 +1007,7 @@ class BackendPhaseExecutor:
             except Exception:
                 pass
         
-        # Phase 3: CONTROLLERS (depends on MODELS and ROUTES)
+        # Phase 4: CONTROLLERS (depends on MODELS and ROUTES)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.CONTROLLERS]['name']} ===")
         if self.tracker:
             try:
@@ -744,23 +1017,24 @@ class BackendPhaseExecutor:
         try:
             controllers_result = self._execute_phase(BackendPhase.CONTROLLERS, phase_context)
             phase_context["controllers_result"] = controllers_result
+            self._validate_phase_or_raise(BackendPhase.CONTROLLERS, controllers_result, phase_context)
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Request Handler Controllers", len(controllers_result.get('materialized_files', [])))
                 except Exception:
                     pass
             if progress_callback:
-                progress_callback("backend_coding", 45, "Completed Request Handler Controllers")
+                progress_callback("backend_coding", 50, "Completed Request Handler Controllers")
         except Exception as e:
             print(f"[BACKEND] ERROR in controllers phase: {e}")
-            phase_context["controllers_result"] = {"success": False, "error": str(e)}
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Request Handler Controllers", 0)
                 except Exception:
                     pass
+            raise WorkflowException(f"Backend controllers phase failed: {str(e)}")
         
-        # Phase 4: SERVICES (CRITICAL - depends on CONTROLLERS to know what services are needed!)
+        # Phase 5: SERVICES (CRITICAL - depends on CONTROLLERS to know what services are needed!)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.SERVICES]['name']} ===")
         print(f"[BACKEND] CRITICAL: Generating services that controllers depend on...")
         if self.tracker:
@@ -771,6 +1045,7 @@ class BackendPhaseExecutor:
         try:
             services_result = self._execute_phase(BackendPhase.SERVICES, phase_context)
             phase_context["services_result"] = services_result
+            self._validate_phase_or_raise(BackendPhase.SERVICES, services_result, phase_context)
             
             # Validate that services match controller dependencies
             if services_result.get("success"):
@@ -785,14 +1060,14 @@ class BackendPhaseExecutor:
                 progress_callback("backend_coding", 65, "Completed Business Logic Services")
         except Exception as e:
             print(f"[BACKEND] ERROR in services phase: {e}")
-            phase_context["services_result"] = {"success": False, "error": str(e)}
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Business Logic Services", 0)
                 except Exception:
                     pass
+            raise WorkflowException(f"Backend services phase failed: {str(e)}")
         
-        # Phase 5: MIDDLEWARE (depends on ROUTES)
+        # Phase 6: MIDDLEWARE (depends on ROUTES)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.MIDDLEWARE]['name']} ===")
         if self.tracker:
             try:
@@ -802,23 +1077,51 @@ class BackendPhaseExecutor:
         try:
             middleware_result = self._execute_phase(BackendPhase.MIDDLEWARE, phase_context)
             phase_context["middleware_result"] = middleware_result
+            self._validate_phase_or_raise(BackendPhase.MIDDLEWARE, middleware_result, phase_context)
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Middleware & Interceptors", len(middleware_result.get('materialized_files', [])))
                 except Exception:
                     pass
             if progress_callback:
-                progress_callback("backend_coding", 80, "Completed Middleware & Interceptors")
+                progress_callback("backend_coding", 75, "Completed Middleware & Interceptors")
         except Exception as e:
             print(f"[BACKEND] ERROR in middleware phase: {e}")
-            phase_context["middleware_result"] = {"success": False, "error": str(e)}
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Middleware & Interceptors", 0)
                 except Exception:
                     pass
+            raise WorkflowException(f"Backend middleware phase failed: {str(e)}")
         
-        # Phase 6: INTEGRATION (depends on all previous phases)
+        # Phase 7: SECURITY (depends on MODELS and MIDDLEWARE)
+        print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.SECURITY]['name']} ===")
+        if self.tracker:
+            try:
+                self.tracker.start_phase("backend", "Security Layer")
+            except Exception:
+                pass
+        try:
+            security_result = self._execute_phase(BackendPhase.SECURITY, phase_context)
+            phase_context["security_result"] = security_result
+            self._validate_phase_or_raise(BackendPhase.SECURITY, security_result, phase_context)
+            if self.tracker:
+                try:
+                    self.tracker.end_phase("backend", "Security Layer", len(security_result.get('materialized_files', [])))
+                except Exception:
+                    pass
+            if progress_callback:
+                progress_callback("backend_coding", 85, "Completed Security Layer")
+        except Exception as e:
+            print(f"[BACKEND] ERROR in security phase: {e}")
+            if self.tracker:
+                try:
+                    self.tracker.end_phase("backend", "Security Layer", 0)
+                except Exception:
+                    pass
+            raise WorkflowException(f"Backend security phase failed: {str(e)}")
+        
+        # Phase 8: INTEGRATION (depends on all previous phases)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.INTEGRATION]['name']} ===")
         if self.tracker:
             try:
@@ -828,6 +1131,7 @@ class BackendPhaseExecutor:
         try:
             integration_result = self._execute_phase(BackendPhase.INTEGRATION, phase_context)
             phase_context["integration_result"] = integration_result
+            self._validate_phase_or_raise(BackendPhase.INTEGRATION, integration_result, phase_context)
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "API Integration Layer", len(integration_result.get('materialized_files', [])))
@@ -837,12 +1141,12 @@ class BackendPhaseExecutor:
                 progress_callback("backend_coding", 100, "Completed API Integration Layer")
         except Exception as e:
             print(f"[BACKEND] ERROR in integration phase: {e}")
-            phase_context["integration_result"] = {"success": False, "error": str(e)}
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "API Integration Layer", 0)
                 except Exception:
                     pass
+            raise WorkflowException(f"Backend integration phase failed: {str(e)}")
         
         # Generate NestJS modules for each feature
         self._create_nestjs_modules(phase_context)
@@ -854,11 +1158,13 @@ class BackendPhaseExecutor:
         
         phases = [
             BackendPhase.PROJECT_SETUP,
+            BackendPhase.DATABASE,
             BackendPhase.MODELS,
             BackendPhase.ROUTES,
             BackendPhase.CONTROLLERS,
             BackendPhase.SERVICES,      # CRITICAL: Business logic layer - was missing!
             BackendPhase.MIDDLEWARE,
+            BackendPhase.SECURITY,
             BackendPhase.INTEGRATION
         ]
         
@@ -1047,8 +1353,25 @@ class BackendPhaseExecutor:
         if not content:
             print(f"[BACKEND] DEBUG: EMPTY RESPONSE for phase {phase.value}!")
 
-        # Materialize files
+        # Materialize files using the fallback method (more reliable than streaming extraction)
         materialized_files = self._materialize_files(content)
+
+        # CRITICAL FIX: Verify that materialized files actually exist on disk
+        # Streaming extraction may have added files to the list that weren't actually written
+        verified_files = []
+        missing_files = []
+        for file_path in materialized_files:
+            full_path = self.project_root / file_path
+            if full_path.exists():
+                verified_files.append(file_path)
+            else:
+                missing_files.append(file_path)
+        
+        if missing_files:
+            print(f"[BACKEND] Warning: {len(missing_files)} files in materialized list but not on disk: {missing_files[:5]}...")
+        
+        # Use only verified files
+        materialized_files = verified_files
 
         # Read generated file contents for inter-phase context passing
         files_content = {}
@@ -1062,7 +1385,7 @@ class BackendPhaseExecutor:
 
         # FIX 5: Determine success based on files generated
         # Some phases are "optional" and can succeed with 0 files
-        optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP}
+        optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE, BackendPhase.SECURITY}
         phase_success = len(materialized_files) > 0 or phase in optional_phases
 
         if not phase_success:
@@ -1141,7 +1464,7 @@ class BackendPhaseExecutor:
             except Exception as e:
                 print(f"[BACKEND] Warning: Could not read {file_path}: {e}")
 
-        optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP}
+        optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE, BackendPhase.SECURITY}
         phase_success = len(files_written) > 0 or phase in optional_phases
 
         if not phase_success:
@@ -1185,6 +1508,12 @@ RULES:
 """
         
         phase_prompts = {
+            BackendPhase.DATABASE: """
+=== PHASE: DATABASE CONFIGURATION & SETUP ===
+Generate: Database connections, ORM configuration, migration setup, data-source files.
+Output DATABASE_MANIFEST.json listing all database configuration.
+DO NOT generate models - just database infrastructure!
+""",
             BackendPhase.MODELS: """
 === PHASE: DATA MODELS & SCHEMAS ===
 Generate: Database models, schemas, relationships, migrations.
@@ -1226,6 +1555,18 @@ DO NOT skip any service that controllers depend on!
 === PHASE: MIDDLEWARE & INTERCEPTORS ===
 Generate: Auth middleware, validation, logging, CORS, security.
 Output MIDDLEWARE_MANIFEST.json listing all middleware.
+""",
+            BackendPhase.SECURITY: """
+=== PHASE: SECURITY LAYER ===
+Generate: Authentication strategies, authorization guards, JWT handling, password hashing.
+Output SECURITY_MANIFEST.json listing all security components.
+
+CRITICAL REQUIREMENTS:
+- JWT strategy for token validation
+- Role-based and permission-based guards
+- Secure password hashing utilities
+- Token refresh mechanism
+- Rate limiting for auth endpoints
 """,
             BackendPhase.INTEGRATION: """
 === PHASE: API INTEGRATION LAYER ===
@@ -1322,7 +1663,32 @@ Example file path format:
         backend_lang = tech_stack.get('backend_language', 'TypeScript')
         framework = tech_stack.get('backend_framework', 'nestjs')
         
-        if phase == BackendPhase.MODELS:
+        if phase == BackendPhase.DATABASE:
+            task += f"""
+Architecture:
+{arch_context}
+
+Set up the database configuration for {framework}.
+
+CRITICAL REQUIREMENTS:
+1. Generate database connection configuration
+2. Set up ORM configuration (TypeORM/Prisma/Sequelize)
+3. Create data-source files for migrations
+4. Configure connection pooling and environment variables
+
+IMPORTANT: Generate actual code files with proper File: markers.
+Example format:
+```typescript
+// File: backend/src/data-source.ts
+import {{ DataSource }} from 'typeorm';
+...
+
+// File: backend/src/database/database.module.ts
+import {{ Module }} from '@nestjs/common';
+...
+```
+"""
+        elif phase == BackendPhase.MODELS:
             task += f"""
 Architecture:
 {arch_context}
@@ -1490,68 +1856,189 @@ import {{ Injectable, CanActivate }} from '@nestjs/common';
 ...
 ```
 """
-        elif phase == BackendPhase.INTEGRATION:
-            # CRITICAL: Include actual generated controllers and routes from previous phases
+        elif phase == BackendPhase.SECURITY:
+            # Include models and middleware context for security implementation
             models_result = context.get('models_result', {})
-            controllers_result = context.get('controllers_result', {})
             middleware_result = context.get('middleware_result', {})
             
             models_files = models_result.get('files', {})
-            controllers_files = controllers_result.get('files', {})
-            middleware_files = middleware_result.get('files', {})
-            
-            # Extract endpoints from controllers
-            endpoints_summary = self._extract_endpoints_summary(controllers_files)
             models_summary = self._extract_models_summary(models_files)
             
             task += f"""
+Architecture:
+{arch_context}
+
 === GENERATED MODELS FROM PREVIOUS PHASE ===
 {models_summary}
 
-=== GENERATED ENDPOINTS FROM CONTROLLERS ===
+Models and middleware are ready. Now implement the SECURITY layer.
+
+CRITICAL PHASE: Implement comprehensive security for {framework}!
+
+Generate:
+1. Authentication module with JWT strategies
+2. Authorization guards (RolesGuard, PermissionsGuard)
+3. Password hashing and validation utilities
+4. Token refresh mechanism
+5. Security utilities (encryption, token generation)
+
+MANDATORY SECURITY COMPONENTS:
+- JWT strategy for token validation
+- Local strategy for username/password login
+- Auth service with login, register, refresh token methods
+- Role-based access control guards
+- Secure password hashing with bcrypt
+
+IMPORTANT: Generate actual code files with proper File: markers.
+Example format:
+```typescript
+// File: backend/src/auth/auth.module.ts
+import {{ Module }} from '@nestjs/common';
+...
+
+// File: backend/src/auth/auth.service.ts
+import {{ Injectable }} from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
+...
+
+// File: backend/src/auth/strategies/jwt.strategy.ts
+import {{ Injectable }} from '@nestjs/common';
+import {{ PassportStrategy }} from '@nestjs/passport';
+...
+
+// File: backend/src/auth/guards/roles.guard.ts
+import {{ Injectable, CanActivate }} from '@nestjs/common';
+...
+```
+"""
+        elif phase == BackendPhase.INTEGRATION:
+            # CRITICAL: TOTAL CODE AWARENESS - Include ALL generated code from ALL previous phases
+            # This gives the integration phase complete visibility into the backend codebase
+            
+            # Collect all phase results
+            project_setup_result = context.get('project_setup_result', {})
+            database_result = context.get('database_result', {})
+            models_result = context.get('models_result', {})
+            routes_result = context.get('routes_result', {})
+            controllers_result = context.get('controllers_result', {})
+            services_result = context.get('services_result', {})
+            middleware_result = context.get('middleware_result', {})
+            security_result = context.get('security_result', {})
+            
+            # Extract file contents from each phase
+            project_setup_files = project_setup_result.get('files', {})
+            database_files = database_result.get('files', {})
+            models_files = models_result.get('files', {})
+            routes_files = routes_result.get('files', {})
+            controllers_files = controllers_result.get('files', {})
+            services_files = services_result.get('files', {})
+            middleware_files = middleware_result.get('files', {})
+            security_files = security_result.get('files', {})
+            
+            # Build comprehensive summaries
+            models_summary = self._extract_models_summary(models_files)
+            endpoints_summary = self._extract_endpoints_summary(controllers_files)
+            services_summary = self._extract_services_summary(services_files)
+            security_summary = self._extract_security_summary(security_files)
+            
+            # Extract entity types for TypeScript generation
+            entity_types = self._extract_entity_types(models_files)
+            
+            # Extract all API endpoints with full details
+            api_endpoints = self._extract_all_api_endpoints(controllers_files, routes_files)
+            
+            task += f"""
+===============================================================================
+TOTAL CODE AWARENESS - INTEGRATION PHASE
+===============================================================================
+
+You have COMPLETE VISIBILITY into all generated backend code. Use this to create
+PERFECT integration between frontend and backend.
+
+=== PROJECT SETUP FILES ===
+Files: {list(project_setup_files.keys())}
+
+=== DATABASE CONFIGURATION ===
+Files: {list(database_files.keys())}
+
+=== DATA MODELS (ENTITIES) ===
+{models_summary}
+
+ENTITY TYPES EXTRACTED:
+{entity_types}
+
+=== API ROUTES ===
+Files: {list(routes_files.keys())}
+
+=== API ENDPOINTS (FROM CONTROLLERS) ===
 {endpoints_summary}
 
-All backend code is ready. You MUST generate API documentation based on the ACTUAL endpoints above.
+FULL ENDPOINT DETAILS:
+{api_endpoints}
 
-Generate API documentation and integration layer for the PROJECT DOMAIN.
+=== SERVICES (BUSINESS LOGIC) ===
+{services_summary}
 
-CRITICAL: 
-1. Document ONLY the endpoints that were actually generated (listed above)
-2. DO NOT invent new endpoints - use what exists
-3. Include proper request/response schemas based on the models
+=== MIDDLEWARE ===
+Files: {list(middleware_files.keys())}
 
-IMPORTANT: Generate the following JSON files:
-1. API_CONTRACT.json - Complete API documentation with ALL endpoints from above
-2. FRONTEND_API_INTEGRATION.json - Frontend helper functions for each endpoint
-3. BACKEND_MANIFEST.json - Complete backend manifest
+=== SECURITY CONFIGURATION ===
+{security_summary}
 
-Example format:
-```json
-// File: .artifacts/coding/API_CONTRACT.json
-{{
-  "version": "1.0.0",
-  "baseUrl": "/api",
-  "endpoints": [
-    {{"method": "POST", "path": "/auth/login", "description": "Login user", "request": {{"email": "string", "password": "string"}}, "response": {{"success": "boolean", "token": "string"}}}},
-    {{"method": "GET", "path": "/tasks", "description": "List all tasks", "auth": true, "response": {{"tasks": "Task[]"}}}}
-  ]
+===============================================================================
+YOUR TASK: GENERATE COMPLETE INTEGRATION LAYER
+===============================================================================
+
+Based on ALL the code above, generate:
+
+1. **shared-types/index.ts** - TypeScript types extracted from entities
+   - Export interfaces for each entity
+   - Export request/response types for each endpoint
+   - Export union types for enums (status, roles, etc.)
+
+2. **API_CONTRACT.json** - Complete API documentation
+   - Every endpoint from controllers
+   - Request/response schemas based on models
+   - Authentication requirements
+   - Error codes
+
+3. **FRONTEND_API_INTEGRATION.json** - Frontend integration config
+   - Base URL configuration
+   - Authentication setup
+   - Endpoint mappings
+   - React hook configurations
+
+4. **frontend/src/lib/api-client.ts** - Ready-to-use API client
+   - Axios instance with interceptors
+   - Token management
+   - Typed methods for each endpoint
+   - Error handling
+
+5. **frontend/src/hooks/useAuth.ts** - Authentication hooks
+6. **frontend/src/hooks/useApi.ts** - Data fetching hooks
+
+7. **BACKEND_MANIFEST.json** - Complete project manifest
+
+CRITICAL REQUIREMENTS:
+1. Types MUST match the entity definitions exactly
+2. Endpoints MUST match the controller routes exactly
+3. API client MUST handle all endpoints from controllers
+4. Include proper TypeScript types for everything
+
+OUTPUT FORMAT - Use File: markers:
+```typescript
+// File: shared-types/index.ts
+export interface User {{
+  id: string;
+  // ... properties from User entity
 }}
 ```
 
 ```json
-// File: .artifacts/coding/FRONTEND_API_INTEGRATION.json
+// File: .artifacts/coding/API_CONTRACT.json
 {{
   "version": "1.0.0",
-  "baseUrl": "http://localhost:3000/api",
-  "auth": {{
-    "tokenKey": "auth_token",
-    "headerPrefix": "Bearer"
-  }},
-  "endpoints": {{
-    "login": {{"method": "POST", "path": "/auth/login", "auth": false}},
-    "getTasks": {{"method": "GET", "path": "/tasks", "auth": true}}
-  }},
-  "apiClientCode": "const apiClient = axios.create({{ baseURL: 'http://localhost:3000/api' }}); apiClient.interceptors.request.use((config) => {{ const token = localStorage.getItem('auth_token'); if (token) config.headers.Authorization = `Bearer ${{token}}`; return config; }});"
+  "endpoints": [...]
 }}
 ```
 """
@@ -1921,6 +2408,34 @@ Generate all backend code and required manifests.
                 errors.append("No controller files were generated")
         
         return errors
+
+    def _validate_phase_or_raise(
+        self,
+        phase: BackendPhase,
+        result: Dict[str, Any],
+        context: Dict[str, Any]
+    ) -> None:
+        """Recover once, then fail closed if the phase is still incomplete."""
+        validation_errors = self._validate_phase(
+            phase,
+            result,
+            context.get('tech_stack', {}) if context else None,
+        )
+        if not validation_errors:
+            return
+
+        print(f"[BACKEND] WARNING: Phase {phase.value} validation issues: {'; '.join(validation_errors)}")
+        self._recover_phase(phase, validation_errors, context)
+
+        validation_errors = self._validate_phase(
+            phase,
+            result,
+            context.get('tech_stack', {}) if context else None,
+        )
+        if validation_errors:
+            raise WorkflowException(
+                f"Backend {phase.value} phase failed validation after recovery: {'; '.join(validation_errors)}"
+            )
     
     def _recover_phase(
         self,
@@ -2676,18 +3191,49 @@ def detect_backend_scope(user_prompt: str) -> Dict[str, bool]:
 
     # Keywords that signal a backend is required
     backend_trigger_keywords = [
+        # Explicit intent
         'backend', 'back-end', 'back end',
         'full stack', 'full-stack', 'fullstack',
+        # API / server-side
         'rest api', 'restful api', 'graphql', 'api server', 'api backend',
         'server side', 'server-side', 'serverside',
+        'api', 'apis', 'secure api', 'api integration',
+        # Backend frameworks
         'nestjs', 'nest.js', 'nest js',
         'express', 'expressjs', 'express.js',
         'django', 'flask', 'fastapi', 'fast api',
         'spring boot', 'springboot', 'spring framework',
         'ruby on rails', 'rails api',
         'laravel', 'symfony',
+        # Database (implies a backend is needed)
         'postgresql', 'postgres', 'mysql', 'mongodb', 'prisma orm',
         'sqlite', 'redis', 'typeorm',
+        'database', 'databases', 'data storage',
+        # Authentication & Authorization (implies backend)
+        'authentication', 'authorization', 'auth', 'login system',
+        'user authentication', 'role-based', 'role based',
+        'jwt', 'oauth', 'session management',
+        # Data processing & storage
+        'data processing', 'data storage', 'data management',
+        'crud', 'create read update delete',
+        'user management', 'user data', 'user accounts',
+        # Security features (implies backend)
+        'data security', 'audit logging', 'audit log',
+        'encryption', 'secure storage', 'access control',
+        # Integration features
+        'integrate with', 'integration with', 'third-party',
+        'external api', 'external service',
+        # AI/ML with data persistence
+        'machine learning', 'ml model', 'ai model', 'nlp',
+        'natural language processing', 'predictive model',
+        'model training', 'model inference',
+        # Enterprise features
+        'enterprise', 'enterprise-grade', 'scalable',
+        'multi-tenant', 'multi user', 'workflow',
+        'document processing', 'file upload', 'file storage',
+        # Platform/System indicators
+        'platform', 'system', 'service', 'microservice',
+        'web application', 'web app', 'application',
     ]
 
     for keyword in backend_trigger_keywords:

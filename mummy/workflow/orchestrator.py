@@ -733,10 +733,20 @@ class WorkflowOrchestrator:
         print("[ORCHESTRATOR] Executing ARCHITECTURE phase...")
         
         plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
+        requirements = ""
+        competitive_analysis = ""
+        if self.artifact_manager.artifact_exists("planning/REQUIREMENTS.md"):
+            requirements = self.artifact_manager.read_artifact("planning/REQUIREMENTS.md")
+        if self.artifact_manager.artifact_exists("planning/COMPETITIVE_ANALYSIS.md"):
+            competitive_analysis = self.artifact_manager.read_artifact("planning/COMPETITIVE_ANALYSIS.md")
         
         result = self.invoke_agent(
             agent_name="architecture",
-            inputs={"plan": plan}
+            inputs={
+                "plan": plan,
+                "requirements": requirements,
+                "competitive_analysis": competitive_analysis,
+            }
         )
         
         if not self.artifact_manager.artifact_exists("architecture/FROZEN.lock"):

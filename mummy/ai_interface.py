@@ -311,13 +311,20 @@ class AIInterface:
             Dict with 'content' key containing response text
         """
         provider = provider.lower()
+        original_provider = provider
+        original_model = model
         if provider not in self.clients:
             # Fallback to first available if requested not found, or error
             if not self.clients:
                 raise RuntimeError("No AI providers configured. Please check your .env file.")
             
-            print(f"[WARNING] Provider {provider} not initialized. Falling back to {list(self.clients.keys())[0]}")
-            provider = list(self.clients.keys())[0]
+            new_provider = list(self.clients.keys())[0]
+            print(f"[WARNING] Provider {provider} not initialized. Falling back to {new_provider}")
+            provider = new_provider
+            # Also select an appropriate model for the new provider
+            model = self._get_default_model_for_provider(provider, model)
+            if model != original_model:
+                print(f"[AI] Switched model from {original_model} to {model} for provider {provider}")
 
         # Log API request details
         print(f"[AI] API REQUEST: provider={provider}, model={model}, max_tokens={max_tokens}, "
@@ -655,33 +662,49 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         """
         last_exception = None
         
+        # Initialize circuit breakers on first use
+        self._init_circuit_breakers()
+        
         for attempt in range(self._max_retries):
             try:
                 if provider == "anthropic":
-                    return self._call_anthropic(
+                    result = self._call_anthropic(
                         system_prompt, user_message, model, max_tokens, temperature, timeout, history
                     )
+                    self._record_circuit_breaker_success(provider)
+                    return result
                 elif provider == "openai":
-                    return self._call_openai(
+                    result = self._call_openai(
                         system_prompt, user_message, model, max_tokens, temperature, timeout, history
                     )
+                    self._record_circuit_breaker_success(provider)
+                    return result
                 elif provider == "openrouter":
-                    return self._call_openrouter(
+                    result = self._call_openrouter(
                         system_prompt, user_message, model, max_tokens, temperature, agent_name, timeout, history
                     )
+                    self._record_circuit_breaker_success(provider)
+                    return result
                 elif provider == "nvidia":
-                    return self._call_nvidia(
+                    result = self._call_nvidia(
                         system_prompt, user_message, model, max_tokens, temperature, timeout, history, key_index
                     )
+                    self._record_circuit_breaker_success(provider)
+                    return result
                 elif provider == "modal":
-                    return self._call_modal(
+                    result = self._call_modal(
                         system_prompt, user_message, model, max_tokens, temperature, timeout, history
                     )
+                    self._record_circuit_breaker_success(provider)
+                    return result
                 else:
                     raise ValueError(f"Unsupported provider: {provider}")
             except Exception as e:
                 last_exception = e
                 error_str = str(e).lower()
+                
+                # Record failure for circuit breaker
+                self._record_circuit_breaker_failure(provider, error_str)
                 
                 # Check if this is a retryable error (5xx server errors, rate limits, timeouts)
                 is_retryable = (
@@ -692,6 +715,33 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                     'timeout' in error_str or  # Connection timeout
                     'connection' in error_str  # Connection issues
                 )
+                
+                # Circuit breaker: If we've had too many 504s, immediately switch provider
+                if '504' in error_str and hasattr(self, '_circuit_breakers'):
+                    cb = self._circuit_breakers.get(provider, {})
+                    if cb.get('state') == 'open':
+                        print(f"[AI] Circuit breaker OPEN for {provider}, immediately trying fallback...")
+                        # Force fallback immediately
+                        candidates = self._get_fallback_candidates(provider, model)
+                        for fallback in candidates[:3]:
+                            fb_provider = fallback['provider']
+                            fb_model = fallback['model']
+                            if fb_provider == provider and fb_model == model:
+                                continue
+                            print(f"[AI] Circuit breaker fallback to {fb_provider}/{fb_model}...")
+                            try:
+                                if fb_provider == "openrouter":
+                                    return self._call_openrouter(system_prompt, user_message, fb_model, max_tokens, temperature, agent_name, timeout)
+                                elif fb_provider == "nvidia":
+                                    return self._call_nvidia(system_prompt, user_message, fb_model, max_tokens, temperature, timeout, history, key_index)
+                                elif fb_provider == "anthropic":
+                                    return self._call_anthropic(system_prompt, user_message, fb_model, max_tokens, temperature, timeout, history)
+                                elif fb_provider == "openai":
+                                    return self._call_openai(system_prompt, user_message, fb_model, max_tokens, temperature, timeout, history)
+                            except Exception as fb_error:
+                                print(f"[AI] Circuit breaker fallback failed: {fb_error}")
+                                continue
+                        print("[AI] All circuit breaker fallbacks failed")
                 
                 # Handle upstream rate limits (429 with "upstream" in message)
                 if '429' in error_str and 'upstream' in error_str:
@@ -778,72 +828,190 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         
         raise RuntimeError(f"API call failed after {self._max_retries} retries: {str(last_exception)}")
 
-    def _get_fallback_candidates(self, current_provider: str, current_model: str) -> List[Dict[str, str]]:
+    def _get_fallback_candidates(self, current_provider: str, current_model: str, skip_provider: bool = False) -> List[Dict[str, str]]:
         """
         Get list of candidate providers/models for fallback.
         This defines the valid fallback options for different scenarios.
-        Updated Feb 2026: Use only verified working models.
+        Updated March 2026: Use only verified working models with circuit breaker awareness.
         
         Enhanced with better fallback chain:
-        1. Try different model from same provider (if available)
-        2. Try NVIDIA if OpenRouter failed (and vice versa)
-        3. Try other working OpenRouter models
+        1. Try different model from same provider (if available and skip_provider=False)
+        2. Try Modal if available (local inference, no API needed)
+        3. Try NVIDIA if OpenRouter failed (and vice versa)
+        4. Try other working OpenRouter models
+        5. Filter out models in circuit breaker "open" state
+        
+        Args:
+            current_provider: The provider that failed
+            current_model: The model that failed
+            skip_provider: If True, skip all models from the current provider (for connection errors)
         """
         candidates = []
         
-        # OpenRouter Candidates (Verified working models as of Feb 2026)
-        # NOTE: Many free models have been discontinued or are heavily rate-limited
-        if "openrouter" in self.clients:
-            # Verified working OpenRouter models (Feb 2026)
-            # Primary fallback models - these are most reliable
-            candidates.append({"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct:free"})
-            candidates.append({"provider": "openrouter", "model": "nousresearch/hermes-3-405b-instruct:free"})
-            candidates.append({"provider": "openrouter", "model": "microsoft/phi-3-mini-128k-instruct:free"})
-            # Additional fallback models
-            candidates.append({"provider": "openrouter", "model": "microsoft/phi-4-mini-instruct:free"})
-            # Removed discontinued models:
+        # Check circuit breaker status before adding candidates
+        def is_provider_available(provider: str) -> bool:
+            """Check if provider is not in circuit breaker open state"""
+            if hasattr(self, '_circuit_breakers'):
+                cb = self._circuit_breakers.get(provider)
+                if cb and cb.get('state') == 'open':
+                    # Check if we should half-open
+                    last_failure = cb.get('last_failure', 0)
+                    if time.time() - last_failure > cb.get('timeout', 60):
+                        cb['state'] = 'half-open'
+                        return True
+                    return False
+            return True
+        
+        # Modal Candidates (Local inference - highest priority fallback as it doesn't need external API)
+        # Modal is especially useful when other providers have connection issues
+        if "modal" in self.clients and is_provider_available("modal"):
+            candidates.append({"provider": "modal", "model": "zai-org/GLM-5-FP8", "priority": 0})
+            candidates.append({"provider": "modal", "model": "meta-llama/Llama-3.1-70B-Instruct", "priority": 1})
+        
+        # OpenRouter Candidates (Verified working models as of March 2026)
+        # Skip if this provider had a connection error
+        if "openrouter" in self.clients and is_provider_available("openrouter") and (current_provider != "openrouter" or not skip_provider):
+            # Tier 1: Most reliable free models
+            candidates.append({"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct:free", "priority": 1})
+            candidates.append({"provider": "openrouter", "model": "nousresearch/hermes-3-405b-instruct:free", "priority": 1})
+            # Tier 2: Reliable smaller models
+            candidates.append({"provider": "openrouter", "model": "microsoft/phi-3-mini-128k-instruct:free", "priority": 2})
+            candidates.append({"provider": "openrouter", "model": "microsoft/phi-4-mini-instruct:free", "priority": 2})
+            # Tier 3: Additional options
+            candidates.append({"provider": "openrouter", "model": "nvidia/nemotron-nano-9b-v2:free", "priority": 3})
+            
+            # Removed discontinued/problematic models:
             # - qwen/qwen-2.5-7b-instruct:free (404 No endpoints found)
             # - google/gemma-3-27b-it:free (rate limited upstream)
             # - meta-llama/llama-3.2-3b-instruct:free (rate limited upstream)
             
-        # NVIDIA Candidates (More reliable, use as primary fallback)
-        if current_provider == "openrouter":
-            # When OpenRouter fails, try NVIDIA models
-            candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-405b-instruct"})
-            candidates.append({"provider": "nvidia", "model": "z-ai/glm4.7"})
-            candidates.append({"provider": "nvidia", "model": "deepseek-ai/deepseek-r1"})
-            # Additional NVIDIA models for fallback
-            candidates.append({"provider": "nvidia", "model": "nvidia/nemotron-3-nano-30b-a3b"})
-            candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-70b-instruct"})
-        elif current_provider == "nvidia":
-            # When NVIDIA fails, try other NVIDIA models first, then OpenRouter
-            # Try different NVIDIA models
-            candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-405b-instruct"})
-            candidates.append({"provider": "nvidia", "model": "z-ai/glm4.7"})
-            candidates.append({"provider": "nvidia", "model": "nvidia/nemotron-3-nano-30b-a3b"})
-            candidates.append({"provider": "nvidia", "model": "deepseek-ai/deepseek-r1"})
-            # Then try verified OpenRouter models as final fallback
-            candidates.append({"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct:free"})
-            candidates.append({"provider": "openrouter", "model": "nousresearch/hermes-3-405b-instruct:free"})
-        else:
-            # For other providers, try both NVIDIA and OpenRouter
-            candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-405b-instruct"})
-            candidates.append({"provider": "nvidia", "model": "z-ai/glm4.7"})
-            candidates.append({"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct:free"})
+        # NVIDIA Candidates (Use with circuit breaker awareness due to 504 issues)
+        # Skip if this provider had a connection error
+        if is_provider_available("nvidia") and (current_provider != "nvidia" or not skip_provider):
+            if current_provider == "openrouter":
+                # When OpenRouter fails, try NVIDIA models with smaller context first
+                candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-70b-instruct", "priority": 1})
+                candidates.append({"provider": "nvidia", "model": "nvidia/nemotron-3-nano-30b-a3b", "priority": 2})
+                candidates.append({"provider": "nvidia", "model": "z-ai/glm4.7", "priority": 3})
+                # Larger models as last resort (more prone to 504)
+                candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-405b-instruct", "priority": 4})
+            elif current_provider == "nvidia":
+                # When NVIDIA fails with non-connection error, try other NVIDIA models first
+                candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-70b-instruct", "priority": 1})
+                candidates.append({"provider": "nvidia", "model": "nvidia/nemotron-3-nano-30b-a3b", "priority": 2})
+                candidates.append({"provider": "nvidia", "model": "z-ai/glm4.7", "priority": 3})
+                # Then try OpenRouter models as final fallback
+                if "openrouter" in self.clients and is_provider_available("openrouter"):
+                    candidates.append({"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct:free", "priority": 4})
+            else:
+                # For other providers, try NVIDIA first (smaller models)
+                candidates.append({"provider": "nvidia", "model": "meta/llama-3.1-70b-instruct", "priority": 2})
+                candidates.append({"provider": "nvidia", "model": "z-ai/glm4.7", "priority": 3})
+                if "openrouter" in self.clients and is_provider_available("openrouter"):
+                    candidates.append({"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct:free", "priority": 3})
             
         # Anthropic Candidates (High quality, paid)
-        if "anthropic" in self.clients:
-            candidates.append({"provider": "anthropic", "model": "claude-3-5-sonnet-20240620"})
+        if "anthropic" in self.clients and is_provider_available("anthropic"):
+            candidates.append({"provider": "anthropic", "model": "claude-3-5-sonnet-20241022", "priority": 1})
+            candidates.append({"provider": "anthropic", "model": "claude-3-5-haiku-20241022", "priority": 2})
             
         # OpenAI Candidates (Reliable, paid)
-        if "openai" in self.clients:
-            candidates.append({"provider": "openai", "model": "gpt-4o"})
+        if "openai" in self.clients and is_provider_available("openai"):
+            candidates.append({"provider": "openai", "model": "gpt-4o", "priority": 1})
+            candidates.append({"provider": "openai", "model": "gpt-4o-mini", "priority": 2})
+        
+        # Sort by priority
+        candidates.sort(key=lambda x: x.get('priority', 5))
+        
+        # Remove priority key from output
+        for c in candidates:
+            c.pop('priority', None)
             
         # Log the fallback candidates for debugging
-        print(f"[AI] Fallback candidates for {current_provider}/{current_model}: "
-              f"{[(c['provider'], c['model']) for c in candidates[:5]]}...")
+        if candidates:
+            print(f"[AI] Fallback candidates for {current_provider}/{current_model}: "
+                  f"{[(c['provider'], c['model']) for c in candidates[:5]]}")
+        else:
+            print(f"[AI] WARNING: No fallback candidates available for {current_provider}/{current_model} "
+                  f"(all providers in circuit breaker open state)")
             
         return candidates
+    
+    def _get_default_model_for_provider(self, provider: str, original_model: str) -> str:
+        """
+        Get an appropriate default model for a provider when falling back.
+        
+        Args:
+            provider: The provider to get a model for
+            original_model: The originally requested model (for context)
+            
+        Returns:
+            A valid model name for the given provider
+        """
+        # Default models for each provider - these are known to work
+        default_models = {
+            'nvidia': 'minimaxai/minimax-m2.5',  # Working NVIDIA model
+            'openrouter': 'meta-llama/llama-3.3-70b-instruct:free',
+            'modal': 'zai-org/GLM-5-FP8',
+            'anthropic': 'claude-3-5-sonnet-20241022',
+            'openai': 'gpt-4o',
+        }
+        
+        # If the original model is already valid for this provider, keep it
+        # (e.g., if we're just switching NVIDIA API keys, not providers)
+        provider_prefixes = {
+            'nvidia': ['meta/', 'nvidia/', 'z-ai/', 'minimaxai/', 'mistralai/'],
+            'openrouter': ['meta-llama/', 'nousresearch/', 'microsoft/', 'nvidia/', 'google/'],
+            'modal': ['zai-org/', 'meta-llama/'],
+            'anthropic': ['claude-'],
+            'openai': ['gpt-'],
+        }
+        
+        prefixes = provider_prefixes.get(provider, [])
+        if any(original_model.startswith(prefix) for prefix in prefixes):
+            return original_model
+        
+        # Otherwise return the default for this provider
+        return default_models.get(provider, original_model)
+    
+    def _init_circuit_breakers(self):
+        """Initialize circuit breakers for providers to handle 504 errors"""
+        if not hasattr(self, '_circuit_breakers'):
+            self._circuit_breakers = {
+                'nvidia': {'state': 'closed', 'failures': 0, 'threshold': 3, 'timeout': 120, 'last_failure': 0},
+                'openrouter': {'state': 'closed', 'failures': 0, 'threshold': 5, 'timeout': 60, 'last_failure': 0},
+                'anthropic': {'state': 'closed', 'failures': 0, 'threshold': 3, 'timeout': 30, 'last_failure': 0},
+                'openai': {'state': 'closed', 'failures': 0, 'threshold': 3, 'timeout': 30, 'last_failure': 0},
+            }
+    
+    def _record_circuit_breaker_failure(self, provider: str, error_str: str):
+        """Record a failure for circuit breaker logic"""
+        self._init_circuit_breakers()
+        cb = self._circuit_breakers.get(provider)
+        if not cb:
+            return
+            
+        # Only count 5xx errors and timeouts for circuit breaker
+        is_server_error = any(code in error_str for code in ['504', '502', '503', '500'])
+        is_timeout = 'timeout' in error_str.lower()
+        
+        if is_server_error or is_timeout:
+            cb['failures'] += 1
+            cb['last_failure'] = time.time()
+            
+            if cb['failures'] >= cb['threshold']:
+                cb['state'] = 'open'
+                print(f"[AI] CIRCUIT BREAKER OPEN for {provider} - too many failures. "
+                      f"Will retry after {cb['timeout']}s")
+    
+    def _record_circuit_breaker_success(self, provider: str):
+        """Record a success to reset circuit breaker"""
+        if hasattr(self, '_circuit_breakers') and provider in self._circuit_breakers:
+            cb = self._circuit_breakers[provider]
+            if cb['state'] == 'half-open' or cb['failures'] > 0:
+                cb['state'] = 'closed'
+                cb['failures'] = 0
+                print(f"[AI] CIRCUIT BREAKER CLOSED for {provider} - service recovered")
     
     def _validate_response(self, response: Dict[str, Any]):
         """Validate API response (EC-AI-005)"""
@@ -1148,10 +1316,18 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
             by the StreamingFileExtractor that consumes these chunks.
         """
         provider = provider.lower()
+        original_provider = provider
+        original_model = model
         if provider not in self.clients:
             if not self.clients:
                 raise RuntimeError("No AI providers configured.")
-            provider = list(self.clients.keys())[0]
+            new_provider = list(self.clients.keys())[0]
+            print(f"[WARNING] Provider {provider} not initialized. Falling back to {new_provider}")
+            provider = new_provider
+            # Also select an appropriate model for the new provider
+            model = self._get_default_model_for_provider(provider, model)
+            if model != original_model:
+                print(f"[AI] Switched model from {original_model} to {model} for provider {provider}")
         
         # Apply rate limiting
         self._apply_rate_limit(provider)
@@ -1885,10 +2061,49 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                 messages.extend(history)
             messages.append({"role": "user", "content": user_message})
             
+            # Estimate input tokens (rough approximation: ~4 chars per token)
+            # Also account for message formatting overhead (~4 tokens per message)
+            estimated_input_tokens = (total_chars // 4) + (len(messages) * 4)
+            
+            # Model context limits - dynamically adjust max_tokens to fit within limits
+            MODEL_CONTEXT_LIMITS = {
+                "qwen2.5-coder-7b-instruct": 32768,
+                "qwen/qwen2.5-coder-7b-instruct": 32768,
+                "qwen2.5-7b-instruct": 32768,
+                "qwen/qwen2.5-7b-instruct": 32768,
+                "llama-3.1-8b-instruct": 131072,
+                "meta/llama-3.1-8b-instruct": 131072,
+                "llama-3.2-3b-instruct": 131072,
+                "meta/llama-3.2-3b-instruct": 131072,
+                "mistral-nemo-12b-instruct": 131072,
+                "mistralai/mistral-nemo-12b-instruct": 131072,
+                "gemma-2-9b-it": 8192,
+                "google/gemma-2-9b-it": 8192,
+            }
+            
+            # Get context limit for this model (default to 32768 for unknown models)
+            context_limit = MODEL_CONTEXT_LIMITS.get(model, 32768)
+            
+            # Calculate safe max_tokens with buffer for safety
+            # Leave 500 tokens buffer for message formatting and safety margin
+            safe_max_tokens = context_limit - estimated_input_tokens - 500
+            
+            if safe_max_tokens < 1000:
+                # Input is too large - we need to truncate or fail gracefully
+                print(f"[AI] WARNING: Input tokens ({estimated_input_tokens}) too large for model {model} (limit: {context_limit})")
+                print(f"[AI] Reducing max_tokens from {max_tokens} to {max(1000, safe_max_tokens)}")
+                safe_max_tokens = max(1000, safe_max_tokens)
+            
+            # Use the minimum of requested max_tokens and safe_max_tokens
+            effective_max_tokens = min(max_tokens, safe_max_tokens)
+            
+            if effective_max_tokens != max_tokens:
+                print(f"[AI] Adjusted max_tokens from {max_tokens} to {effective_max_tokens} (input: ~{estimated_input_tokens} tokens, limit: {context_limit})")
+            
             # Build request parameters
             kwargs = {
                 "model": model,
-                "max_tokens": max_tokens,
+                "max_tokens": effective_max_tokens,
                 "temperature": temperature,
                 "top_p": 1.0,  # Changed to 1.0 for GLM-5
                 "messages": messages,
@@ -2220,11 +2435,18 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
             raise ValueError("tool_handler is required for call_model_with_tools")
 
         provider = provider.lower()
+        original_provider = provider
+        original_model = model
         if provider not in self.clients:
             if not self.clients:
                 raise RuntimeError("No AI providers configured. Please check your .env file.")
-            print(f"[WARNING] Provider {provider} not initialized. Falling back to {list(self.clients.keys())[0]}")
-            provider = list(self.clients.keys())[0]
+            new_provider = list(self.clients.keys())[0]
+            print(f"[WARNING] Provider {provider} not initialized. Falling back to {new_provider}")
+            provider = new_provider
+            # Also select an appropriate model for the new provider
+            model = self._get_default_model_for_provider(provider, model)
+            if model != original_model:
+                print(f"[AI] Switched model from {original_model} to {model} for provider {provider}")
 
         # Apply rate limiting
         self._apply_rate_limit(provider)

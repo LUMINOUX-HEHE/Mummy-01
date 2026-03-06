@@ -24,6 +24,12 @@ from functools import lru_cache
 from .types import Result, Skill, SkillScore
 from .logging import get_logger, LogCategory
 from .cache import get_cache
+from .skill_learning import (
+    SkillLearningEngine,
+    LearningStatus,
+    LearningSource,
+    get_skill_learning_engine
+)
 
 
 T = TypeVar('T')
@@ -541,6 +547,9 @@ class SkillsManagerV2:
         self._repository = FileSystemSkillRepository(self.skills_base_path)
         self._context_detector = ContextDetector()
         
+        # Initialize skill learning engine
+        self._learning_engine = get_skill_learning_engine()
+        
         # Statistics
         self._stats_lock = threading.Lock()
         self._stats = {
@@ -908,6 +917,182 @@ class SkillsManagerV2:
         self._skills_cache.clear()
         self._logger.info(LogCategory.SKILLS, "Skills cache cleared")
 
+    async def learn_skills_with_tracking(
+        self,
+        agent_name: str,
+        task_text: str,
+        limit: int = 20,
+        track_learning: bool = True
+    ) -> Result[str]:
+        """
+        Learn skills with full tracking in the skill learning engine.
+        
+        This method:
+        1. Finds relevant skills for the task
+        2. Loads the skill content
+        3. Records each skill as learned in the learning engine
+        4. Returns formatted skills string
+        
+        Args:
+            agent_name: Name of the agent
+            task_text: The task description
+            limit: Maximum number of skills to learn
+            track_learning: Whether to track learning in the engine
+            
+        Returns:
+            Result with formatted learned skills
+        """
+        # Find relevant skills
+        result = await self.find_relevant_skills(task_text, agent_name, limit)
+        
+        if result.is_failure:
+            return Result.failure(result.error)
+        
+        scored_skills = result.value
+        
+        if not scored_skills:
+            self._logger.info(
+                LogCategory.SKILLS,
+                f"No relevant skills found for {agent_name}",
+                agent=agent_name
+            )
+            return Result.success("")
+        
+        # Load skills in parallel
+        skill_ids = [s.skill.id for s in scored_skills]
+        load_results = await self.get_skills_batch(skill_ids)
+        
+        # Track learning if enabled
+        if track_learning:
+            for skill_id, load_result in load_results.items():
+                if load_result.is_success:
+                    self._learning_engine.learn_skill(
+                        skill_id=skill_id,
+                        agent_name=agent_name,
+                        task_context=task_text[:200],  # Truncate for storage
+                        source=LearningSource.TASK_CONTEXT
+                    )
+        
+        # Format learned skills
+        learned_skills = []
+        failed_skills = []
+        
+        for skill_id, load_result in load_results.items():
+            if load_result.is_success:
+                skill = next((s for s in scored_skills if s.skill.id == skill_id), None)
+                if skill:
+                    learned_skills.append({
+                        'id': skill_id,
+                        'name': skill.skill.name,
+                        'description': skill.skill.description,
+                        'content': load_result.value,
+                        'score': skill.score
+                    })
+            else:
+                failed_skills.append(skill_id)
+        
+        if failed_skills:
+            self._logger.warning(
+                LogCategory.SKILLS,
+                f"Failed to load {len(failed_skills)} skills: {', '.join(failed_skills[:5])}",
+                failed_count=len(failed_skills)
+            )
+        
+        # Format output
+        return Result.success(self._format_learned_skills(learned_skills))
+
+    def record_skill_outcome(
+        self,
+        skill_id: str,
+        agent_name: str,
+        success: bool,
+        error_message: Optional[str] = None
+    ) -> Result[None]:
+        """
+        Record the outcome of using a skill.
+        
+        This updates the proficiency score based on whether
+        the skill usage was successful.
+        
+        Args:
+            skill_id: ID of the skill used
+            agent_name: Name of the agent
+            success: Whether the skill usage was successful
+            error_message: Error message if failed
+            
+        Returns:
+            Result indicating success/failure
+        """
+        return self._learning_engine.record_skill_usage(
+            skill_id=skill_id,
+            agent_name=agent_name,
+            success=success,
+            error_message=error_message
+        )
+
+    def get_learning_metrics(self, agent_name: str) -> Dict[str, Any]:
+        """
+        Get learning metrics for an agent.
+        
+        Args:
+            agent_name: Name of the agent
+            
+        Returns:
+            Dictionary with learning metrics
+        """
+        return self._learning_engine.get_metrics(agent_name).to_dict()
+
+    def get_learned_skills(
+        self,
+        agent_name: str,
+        status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Get learned skills for an agent.
+        
+        Args:
+            agent_name: Name of the agent
+            status: Optional status filter (not_learned, learning, learned, needs_review, mastered)
+            
+        Returns:
+            List of learned skill records
+        """
+        status_enum = None
+        if status:
+            try:
+                status_enum = LearningStatus(status)
+            except ValueError:
+                pass
+        
+        records = self._learning_engine.get_agent_skills(agent_name, status_enum)
+        return [r.to_dict() for r in records]
+
+    def recommend_new_skills(
+        self,
+        agent_name: str,
+        task_context: str,
+        available_skill_ids: List[str],
+        limit: int = 5
+    ) -> Result[List[str]]:
+        """
+        Recommend new skills for an agent based on learning history.
+        
+        Args:
+            agent_name: Name of the agent
+            task_context: Current task context
+            available_skill_ids: IDs of available skills
+            limit: Maximum recommendations
+            
+        Returns:
+            Result with list of recommended skill IDs
+        """
+        return self._learning_engine.recommend_skills(
+            agent_name=agent_name,
+            task_context=task_context,
+            available_skill_ids=available_skill_ids,
+            limit=limit
+        )
+
 
 # Global instance
 _skills_manager_v2: Optional[SkillsManagerV2] = None
@@ -941,4 +1126,7 @@ __all__ = [
     'SkillIndexEntry',
     'SkillCacheEntry',
     'get_skills_manager_v2',
+    # Learning exports
+    'LearningStatus',
+    'LearningSource',
 ]

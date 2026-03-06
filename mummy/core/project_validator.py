@@ -265,6 +265,35 @@ class ProjectValidator:
                               "or src/ for frontend-only projects. Remove the duplicate directory.",
                 auto_fixable=True
             ))
+        
+        # =========================================================================
+        # MISTAKE #1b: Backend Inside Frontend (NEW CHECK)
+        # =========================================================================
+        # Check for backend code incorrectly placed inside frontend folder
+        frontend_dir = self.project_root / 'frontend'
+        backend_inside_frontend = frontend_dir / 'backend'
+        
+        if backend_inside_frontend.exists() and backend_inside_frontend.is_dir():
+            # Count files in frontend/backend/
+            backend_files = list(backend_inside_frontend.rglob('*'))
+            backend_file_count = len([f for f in backend_files if f.is_file()])
+            
+            # Also check for proper backend location
+            proper_backend = self.project_root / 'backend'
+            has_proper_backend = proper_backend.exists() and proper_backend.is_dir()
+            
+            if backend_file_count > 0:
+                self.mistakes.append(MistakeReport(
+                    mistake_id=1,
+                    name="Backend Code Inside Frontend Folder",
+                    severity=MistakeSeverity.CRITICAL,
+                    category="Architecture",
+                    description=f"Backend code found in frontend/backend/ ({backend_file_count} files). "
+                               f"This should be in the root backend/ folder instead.",
+                    affected_files=[str(backend_inside_frontend)],
+                    fix_suggestion="Move frontend/backend/ contents to backend/ folder, then delete frontend/backend/",
+                    auto_fixable=True
+                ))
     
     # =========================================================================
     # MISTAKE #2: Inconsistent Dependencies

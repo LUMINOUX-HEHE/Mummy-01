@@ -52,11 +52,13 @@ class FrontendPhase(Enum):
 class BackendPhase(Enum):
     """Backend multi-phase generation states - solves token limit issues"""
     PROJECT_SETUP = "project_setup"      # Project configuration (package.json, tsconfig, nest-cli.json)
+    DATABASE = "database"                # Database configuration, connections, migrations
     MODELS = "models"                    # Data models & schemas
     ROUTES = "routes"                    # API routes/endpoints
     CONTROLLERS = "controllers"          # Request handlers
     SERVICES = "services"                # Business logic layer (CRITICAL - was missing!)
     MIDDLEWARE = "middleware"            # Auth, validation, logging
+    SECURITY = "security"                # Security layer (authentication, authorization, encryption)
     INTEGRATION = "integration"          # API integration layer
 
 
@@ -162,13 +164,21 @@ BACKEND_PHASES_CONFIG = {
         "outputs": ["BACKEND_PROJECT_SETUP_MANIFEST.json", "package.json", "tsconfig.json", "nest-cli.json"],
         "dependencies": []  # No dependencies - first phase
     },
+    BackendPhase.DATABASE: {
+        "name": "Database Configuration & Setup",
+        "description": "Database connections, ORM configuration, migration setup, database module, data-source configuration",
+        "max_tokens": 16000,  # Increased to prevent truncation
+        "temperature": 0.1,
+        "outputs": ["DATABASE_MANIFEST.json", "data-source.ts", "database.module.ts"],
+        "dependencies": [BackendPhase.PROJECT_SETUP]
+    },
     BackendPhase.MODELS: {
         "name": "Data Models & Schemas",
         "description": "Database models, schemas, and data validation",
         "max_tokens": 16000,  # Increased to prevent truncation
         "temperature": 0.1,
         "outputs": ["MODELS_MANIFEST.json"],
-        "dependencies": [BackendPhase.PROJECT_SETUP]
+        "dependencies": [BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE]
     },
     BackendPhase.ROUTES: {
         "name": "API Routes & Endpoints",
@@ -202,13 +212,21 @@ BACKEND_PHASES_CONFIG = {
         "outputs": ["MIDDLEWARE_MANIFEST.json"],
         "dependencies": [BackendPhase.PROJECT_SETUP, BackendPhase.ROUTES]
     },
+    BackendPhase.SECURITY: {
+        "name": "Security Layer",
+        "description": "Authentication strategies, authorization guards, JWT handling, password hashing, security utilities, CORS, rate limiting, helmet integration",
+        "max_tokens": 16000,  # Increased to prevent truncation
+        "temperature": 0.1,
+        "outputs": ["SECURITY_MANIFEST.json", "auth.service.ts", "jwt.strategy.ts", "guards/"],
+        "dependencies": [BackendPhase.PROJECT_SETUP, BackendPhase.MODELS, BackendPhase.MIDDLEWARE]
+    },
     BackendPhase.INTEGRATION: {
         "name": "API Integration Layer",
         "description": "API contract, frontend integration helpers, documentation",
         "max_tokens": 16000,  # Increased to prevent truncation
         "temperature": 0.1,
         "outputs": ["API_CONTRACT.json", "FRONTEND_API_INTEGRATION.json", "BACKEND_MANIFEST.json"],
-        "dependencies": [BackendPhase.CONTROLLERS, BackendPhase.SERVICES, BackendPhase.MIDDLEWARE]
+        "dependencies": [BackendPhase.CONTROLLERS, BackendPhase.SERVICES, BackendPhase.MIDDLEWARE, BackendPhase.SECURITY]
     }
 }
 

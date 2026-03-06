@@ -559,17 +559,17 @@
     "consecutive_failures": 0
   },
   "nvidia:minimaxai/minimax-m2.5": {
-    "total_requests": 139,
-    "successful_requests": 138,
+    "total_requests": 140,
+    "successful_requests": 139,
     "failed_requests": 1,
-    "total_tokens": 2532562,
-    "total_latency_ms": 15769984,
+    "total_tokens": 2543049,
+    "total_latency_ms": 16032083,
     "min_latency_ms": 1107,
     "max_latency_ms": 1143883,
-    "last_request_time": 1772465649.7914386,
+    "last_request_time": 1772707340.1890326,
     "last_error_time": 1772602203.6172974,
     "last_error_msg": "API call failed after 3 retries: NVIDIA API call failed: The read operation timed out\n\nTraceback:\nTraceback (most recent call last):\n  File \"C:\\Users\\Sahil\\AppData\\Local\\Programs\\Python\\Python310\\lib\\",
-    "consecutive_failures": 1
+    "consecutive_failures": 0
   },
   "nvidia:moonshotai/kimi-k2.5": {
     "total_requests": 2,

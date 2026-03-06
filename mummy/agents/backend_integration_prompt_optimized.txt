@@ -67,7 +67,7 @@ FILE: backend/FRONTEND_API_INTEGRATION.json
 CONTENT:
 {
   "version": "1.0.0",
-  "baseUrl": "http://localhost:3000/api",
+  "baseUrl": "http://localhost:3000/api/v1",
   "auth": { "tokenKey": "auth_token", "headerPrefix": "Bearer" },
   "endpoints": {}
 }

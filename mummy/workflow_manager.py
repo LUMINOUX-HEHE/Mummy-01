@@ -73,11 +73,13 @@ class FrontendPhase(Enum):
 class BackendPhase(Enum):
     """Backend multi-phase generation states - solves token limit issues"""
     PROJECT_SETUP = "project_setup"      # Project configuration (package.json, tsconfig, nest-cli.json)
+    DATABASE = "database"                # Database configuration, connections, migrations
     MODELS = "models"                    # Data models & schemas
     ROUTES = "routes"                    # API routes/endpoints
     CONTROLLERS = "controllers"          # Request handlers
     SERVICES = "services"                # Business logic layer (CRITICAL - was missing!)
     MIDDLEWARE = "middleware"            # Auth, validation, logging
+    SECURITY = "security"                # Security layer (authentication, authorization, encryption)
     INTEGRATION = "integration"          # API integration layer
 
 
@@ -183,13 +185,21 @@ BACKEND_PHASES_CONFIG = {
         "outputs": ["BACKEND_PROJECT_SETUP_MANIFEST.json", "package.json", "tsconfig.json", "nest-cli.json"],
         "dependencies": []  # No dependencies - first phase
     },
+    BackendPhase.DATABASE: {
+        "name": "Database Configuration & Setup",
+        "description": "Database connections, ORM configuration, migration setup, database module, data-source configuration",
+        "max_tokens": 16000,  # Increased to prevent truncation
+        "temperature": 0.1,
+        "outputs": ["DATABASE_MANIFEST.json", "data-source.ts", "database.module.ts"],
+        "dependencies": [BackendPhase.PROJECT_SETUP]
+    },
     BackendPhase.MODELS: {
         "name": "Data Models & Schemas",
         "description": "Database models, schemas, and data validation",
         "max_tokens": 16000,  # Increased to prevent truncation
         "temperature": 0.1,
         "outputs": ["MODELS_MANIFEST.json"],
-        "dependencies": [BackendPhase.PROJECT_SETUP]
+        "dependencies": [BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE]
     },
     BackendPhase.ROUTES: {
         "name": "API Routes & Endpoints",
@@ -223,13 +233,21 @@ BACKEND_PHASES_CONFIG = {
         "outputs": ["MIDDLEWARE_MANIFEST.json"],
         "dependencies": [BackendPhase.PROJECT_SETUP, BackendPhase.ROUTES]
     },
+    BackendPhase.SECURITY: {
+        "name": "Security Layer",
+        "description": "Authentication strategies, authorization guards, JWT handling, password hashing, security utilities, CORS, rate limiting, helmet integration",
+        "max_tokens": 16000,  # Increased to prevent truncation
+        "temperature": 0.1,
+        "outputs": ["SECURITY_MANIFEST.json", "auth.service.ts", "jwt.strategy.ts", "guards/"],
+        "dependencies": [BackendPhase.PROJECT_SETUP, BackendPhase.MODELS, BackendPhase.MIDDLEWARE]
+    },
     BackendPhase.INTEGRATION: {
         "name": "API Integration Layer",
         "description": "API contract, frontend integration helpers, documentation",
         "max_tokens": 16000,  # Increased to prevent truncation
         "temperature": 0.1,
         "outputs": ["API_CONTRACT.json", "FRONTEND_API_INTEGRATION.json", "BACKEND_MANIFEST.json"],
-        "dependencies": [BackendPhase.CONTROLLERS, BackendPhase.SERVICES, BackendPhase.MIDDLEWARE]
+        "dependencies": [BackendPhase.CONTROLLERS, BackendPhase.SERVICES, BackendPhase.MIDDLEWARE, BackendPhase.SECURITY]
     }
 }
 
@@ -457,8 +475,27 @@ class WorkflowManager:
             except Exception:
                 pass
         
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(content, encoding='utf-8')
+        # Write file with error handling and verification
+        write_error = None
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(content, encoding='utf-8')
+            
+            # VERIFICATION: Confirm file was actually written to disk
+            if not file_path.exists():
+                write_error = f"File write reported success but file does not exist at {file_path}"
+        except Exception as e:
+            write_error = str(e)
+        
+        if write_error:
+            print(f"[MANAGER] ⚠️ Failed to write {display_path}: {write_error}")
+            if tracker:
+                try:
+                    tracker.file_error(display_path, write_error)
+                except Exception:
+                    pass
+            # DO NOT add to materialized_files if write failed!
+            return
         
         if tracker:
             try:
@@ -546,28 +583,39 @@ class WorkflowManager:
             if extractor.files_count > 0:
                 print(f"[MANAGER] Streaming extracted {extractor.files_count} files in {extractor.elapsed:.1f}s")
             
+            content_stripped = content.strip()
+            # Strip <think> blocks so retry heuristics inspect only the actionable output.
+            content_no_think = re.sub(r'<think>[\s\S]*?</think>\s*', '', content_stripped)
+            
+            # NEW: Check if model stopped early by detecting incomplete code blocks
+            # This happens when the model starts a file but doesn't finish it
+            # Note: re is imported at the top of this file (line 22: import re)
+            has_unclosed_code_block = bool(re.search(r'```[\w+-]*\n[^`]*$', content_no_think))
+            has_truncated_file_marker = bool(re.search(r'(?://|#|--)\s*File:\s*\S+\s*\n[^`]*$', content_no_think))
+            
+            if has_unclosed_code_block or has_truncated_file_marker:
+                print(f"[MANAGER] ⚠ Detected truncated response - model stopped mid-generation")
+                print(f"[MANAGER]   Unclosed code block: {has_unclosed_code_block}, Truncated file: {has_truncated_file_marker}")
+            
             # If streaming produced very little content (likely stalled/timed out),
             # OR content exists but zero files extracted (model produced <think>/conversation only),
             # OR content only has READ_FILE operations (model tried to read instead of write),
             # OR content has code blocks but no file markers (model forgot File: markers),
             # retry with a stronger code-only prompt
-            import re as _re_check
-            content_stripped = content.strip()
-            # Strip <think> blocks to check actual useful content length
-            content_no_think = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', content_stripped)
-            has_any_code_blocks = bool(_re_check.search(r'```[\w+-]*\n', content_no_think))
+            # Note: using 're' which is imported at module level (line 22)
+            has_any_code_blocks = bool(re.search(r'```[\w+-]*\n', content_no_think))
             
             # Detect READ_FILE-only responses (model confused protocol)
-            has_read_file_ops = bool(_re_check.search(r'OPERATION:\s*READ_FILE', content_no_think))
-            has_write_file_ops = bool(_re_check.search(r'OPERATION:\s*WRITE_FILE', content_no_think))
-            has_file_markers = bool(_re_check.search(r'(?://|#|--|/\*|<!--)\s*File:\s*\S+', content_no_think))
+            has_read_file_ops = bool(re.search(r'OPERATION:\s*READ_FILE', content_no_think))
+            has_write_file_ops = bool(re.search(r'OPERATION:\s*WRITE_FILE', content_no_think))
+            has_file_markers = bool(re.search(r'(?://|#|--|/\*|<!--)\s*File:\s*\S+', content_no_think))
             # Content that is only READ_FILE operations has no actual code to extract
             is_read_file_only = has_read_file_ops and not has_write_file_ops and not has_file_markers
             
             # Collect READ_FILE paths so we can inject them into retry prompt
             read_file_paths = []
             if has_read_file_ops:
-                read_file_paths = _re_check.findall(
+                read_file_paths = re.findall(
                     r'OPERATION:\s*READ_FILE\s+FILE:\s*([a-zA-Z0-9_\-./\\]+\.\w+)',
                     content_no_think
                 )
@@ -664,7 +712,7 @@ class WorkflowManager:
                     
                     # If streaming retry also produced no files, strip think blocks and check
                     if retry_content:
-                        retry_content = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', retry_content)
+                        retry_content = re.sub(r'<think>[\s\S]*?</think>\s*', '', retry_content)
                         if len(retry_content.strip()) > len(content_no_think):
                             print(f"[MANAGER] ✓ Retry produced {len(retry_content)} chars (was {len(content_no_think)})")
                             return retry_content
@@ -688,7 +736,7 @@ class WorkflowManager:
                     )
                     retry_content = response.get('content', '')
                     if retry_content:
-                        retry_content = _re_check.sub(r'<think>[\s\S]*?</think>\s*', '', retry_content)
+                        retry_content = re.sub(r'<think>[\s\S]*?</think>\s*', '', retry_content)
                         if len(retry_content.strip()) > len(content_no_think):
                             print(f"[MANAGER] ✓ Non-streaming retry produced {len(retry_content)} chars")
                             return retry_content
@@ -914,6 +962,7 @@ class WorkflowManager:
             # API / server-side
             'rest api', 'restful api', 'graphql', 'api server', 'api backend',
             'server side', 'server-side', 'serverside',
+            'api', 'apis', 'secure api', 'api integration',
             # Backend frameworks
             'nestjs', 'nest.js', 'nest js',
             'express', 'expressjs', 'express.js',
@@ -924,6 +973,32 @@ class WorkflowManager:
             # Database (implies a backend is needed)
             'postgresql', 'postgres', 'mysql', 'mongodb', 'prisma orm',
             'sqlite', 'redis', 'typeorm',
+            'database', 'databases', 'data storage',
+            # Authentication & Authorization (implies backend)
+            'authentication', 'authorization', 'auth', 'login system',
+            'user authentication', 'role-based', 'role based',
+            'jwt', 'oauth', 'session management',
+            # Data processing & storage
+            'data processing', 'data storage', 'data management',
+            'crud', 'create read update delete',
+            'user management', 'user data', 'user accounts',
+            # Security features (implies backend)
+            'data security', 'audit logging', 'audit log',
+            'encryption', 'secure storage', 'access control',
+            # Integration features
+            'integrate with', 'integration with', 'third-party',
+            'external api', 'external service',
+            # AI/ML with data persistence
+            'machine learning', 'ml model', 'ai model', 'nlp',
+            'natural language processing', 'predictive model',
+            'model training', 'model inference',
+            # Enterprise features
+            'enterprise', 'enterprise-grade', 'scalable',
+            'multi-tenant', 'multi user', 'workflow',
+            'document processing', 'file upload', 'file storage',
+            # Platform/System indicators
+            'platform', 'system', 'service', 'microservice',
+            'web application', 'web app', 'application',
         ]
 
         for keyword in backend_trigger_keywords:
@@ -1463,10 +1538,20 @@ class WorkflowManager:
         print("[MANAGER] Executing ARCHITECTURE phase...")
         
         plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
+        requirements = ""
+        competitive_analysis = ""
+        if self.artifact_manager.artifact_exists("planning/REQUIREMENTS.md"):
+            requirements = self.artifact_manager.read_artifact("planning/REQUIREMENTS.md")
+        if self.artifact_manager.artifact_exists("planning/COMPETITIVE_ANALYSIS.md"):
+            competitive_analysis = self.artifact_manager.read_artifact("planning/COMPETITIVE_ANALYSIS.md")
         
         result = self.invoke_agent(
             agent_name="architecture",
-            inputs={"plan": plan}
+            inputs={
+                "plan": plan,
+                "requirements": requirements,
+                "competitive_analysis": competitive_analysis,
+            }
         )
         
         if not self.artifact_manager.artifact_exists("architecture/FROZEN.lock"):
@@ -1918,9 +2003,9 @@ frozen_at: auto
         to connect APIs between frontend and backend.
         
         Execution Order:
-        1. Backend multi-phase generation (MODELS, ROUTES, CONTROLLERS, MIDDLEWARE, INTEGRATION)
+        1. Backend multi-phase generation (PROJECT_SETUP, DATABASE, MODELS, ROUTES, CONTROLLERS, SERVICES, MIDDLEWARE, SECURITY, INTEGRATION)
         2. Frontend multi-phase generation (can now use backend API contract)
-        3. Backend API integration layer (connects frontend to backend APIs)
+        3. CODE AWARENESS Backend API Integration (reads actual code, generates integration files)
         """
         print("[MANAGER] Starting SEQUENTIAL full-stack coding...")
         print("[MANAGER] Step 1: Backend generation (frontend waits for API contract)")
@@ -1963,11 +2048,11 @@ frozen_at: auto
         self.save_checkpoint()
         
         # ========================================
-        # STEP 3: Backend API Integration Layer
+        # STEP 3: CODE AWARENESS Backend API Integration
         # ========================================
-        print("\n[MANAGER] === STEP 3: BACKEND API INTEGRATION ===")
+        print("\n[MANAGER] === STEP 3: CODE AWARENESS BACKEND API INTEGRATION ===")
         try:
-            print("[MANAGER] Connecting frontend to backend APIs...")
+            print("[MANAGER] Reading actual source files and generating integration code...")
             self._execute_backend_api_integration()
             print("[MANAGER] Backend API integration completed successfully!")
         except Exception as e:
@@ -1986,63 +2071,232 @@ frozen_at: auto
     
     def _execute_backend_api_integration(self):
         """
-        Execute backend API integration phase to connect frontend and backend.
+        Execute CODE AWARENESS BACKEND API INTEGRATION phase.
         
-        This phase runs after both backend and frontend are complete, ensuring
-        proper API connections between the two layers.
+        This phase runs after both backend and frontend are complete. It reads the actual
+        code files from both frontend and backend, analyzes them, and generates the necessary
+        integration files (API clients, types, hooks) to connect them properly.
+        
+        Code Awareness Features:
+        - Reads actual frontend source files (hooks, services, types)
+        - Reads actual backend source files (controllers, DTOs, entities)
+        - Analyzes API contracts from both sides
+        - Generates accurate integration code based on real implementations
+        - Writes files directly to the project (not CLI commands)
         """
-        print("[MANAGER] Executing Backend API Integration phase...")
+        print("[MANAGER] Executing CODE AWARENESS Backend API Integration phase...")
+        print("[MANAGER] Reading actual source files from frontend and backend...")
         
-        # Load existing artifacts
+        # ============================================================
+        # STEP 1: Read existing artifacts for context
+        # ============================================================
         try:
             api_contract = self.artifact_manager.read_artifact("coding/API_CONTRACT.json")
-            frontend_api_integration = self.artifact_manager.read_artifact("coding/FRONTEND_API_INTEGRATION.json")
+            print(f"[MANAGER] Loaded API_CONTRACT.json ({len(str(api_contract))} chars)")
         except Exception as e:
-            print(f"[MANAGER] Warning: Could not load API artifacts: {e}")
+            print(f"[MANAGER] Warning: Could not load API_CONTRACT.json: {e}")
             api_contract = None
-            frontend_api_integration = None
         
-        # Load frontend manifest to understand frontend structure
         try:
             frontend_manifest = self.artifact_manager.read_artifact("coding/FRONTEND_MANIFEST.json")
+            print(f"[MANAGER] Loaded FRONTEND_MANIFEST.json")
         except Exception:
             frontend_manifest = None
         
-        # Load backend manifest to understand backend structure
         try:
             backend_manifest = self.artifact_manager.read_artifact("coding/BACKEND_MANIFEST.json")
+            print(f"[MANAGER] Loaded BACKEND_MANIFEST.json")
         except Exception:
             backend_manifest = None
         
-        # Build integration context
+        # ============================================================
+        # STEP 2: Read actual frontend source files (CODE AWARENESS)
+        # ============================================================
+        frontend_src_files = {}
+        frontend_src_path = self.project_root / "frontend" / "src"
+        
+        if frontend_src_path.exists():
+            print(f"[MANAGER] Scanning frontend source files at: {frontend_src_path}")
+            # Read key frontend files that would contain API-related code
+            important_patterns = [
+                "**/api/**/*.{ts,tsx}",
+                "**/services/**/*.{ts,tsx}",
+                "**/hooks/**/*.{ts,tsx}",
+                "**/types/**/*.{ts,tsx}",
+                "**/store/**/*.{ts,tsx}",
+                "**/lib/**/*.{ts,tsx}",
+            ]
+            
+            for pattern in important_patterns:
+                for file_path in frontend_src_path.rglob(pattern.replace("**/*.", "*.").replace(".{ts,tsx}", ".ts")):
+                    try:
+                        content = file_path.read_text(encoding='utf-8')
+                        relative_path = str(file_path.relative_to(self.project_root))
+                        frontend_src_files[relative_path] = content
+                        print(f"  [CODE AWARENESS] Read frontend: {relative_path} ({len(content)} chars)")
+                    except Exception as e:
+                        print(f"  [CODE AWARENESS] Error reading {file_path}: {e}")
+                
+                for file_path in frontend_src_path.rglob(pattern.replace("**/*.", "*.").replace(".{ts,tsx}", ".tsx")):
+                    try:
+                        content = file_path.read_text(encoding='utf-8')
+                        relative_path = str(file_path.relative_to(self.project_root))
+                        frontend_src_files[relative_path] = content
+                        print(f"  [CODE AWARENESS] Read frontend: {relative_path} ({len(content)} chars)")
+                    except Exception as e:
+                        print(f"  [CODE AWARENESS] Error reading {file_path}: {e}")
+        
+        print(f"[MANAGER] Loaded {len(frontend_src_files)} frontend source files")
+        
+        # ============================================================
+        # STEP 3: Read actual backend source files (CODE AWARENESS)
+        # ============================================================
+        backend_src_files = {}
+        backend_src_path = self.project_root / "backend" / "src"
+        
+        if backend_src_path.exists():
+            print(f"[MANAGER] Scanning backend source files at: {backend_src_path}")
+            # Read key backend files that define the API
+            important_patterns = [
+                "**/*.controller.{ts,js}",
+                "**/*.dto.{ts,js}",
+                "**/*.entity.{ts,js}",
+                "**/auth/**/*.{ts,js}",
+                "**/*.module.{ts,js}",
+            ]
+            
+            for pattern in important_patterns:
+                for file_path in backend_src_path.rglob("*.controller.ts"):
+                    try:
+                        content = file_path.read_text(encoding='utf-8')
+                        relative_path = str(file_path.relative_to(self.project_root))
+                        backend_src_files[relative_path] = content
+                        print(f"  [CODE AWARENESS] Read backend: {relative_path} ({len(content)} chars)")
+                    except Exception as e:
+                        print(f"  [CODE AWARENESS] Error reading {file_path}: {e}")
+                
+                for file_path in backend_src_path.rglob("*.dto.ts"):
+                    try:
+                        content = file_path.read_text(encoding='utf-8')
+                        relative_path = str(file_path.relative_to(self.project_root))
+                        backend_src_files[relative_path] = content
+                        print(f"  [CODE AWARENESS] Read backend: {relative_path} ({len(content)} chars)")
+                    except Exception as e:
+                        print(f"  [CODE AWARENESS] Error reading {file_path}: {e}")
+                
+                for file_path in backend_src_path.rglob("*.entity.ts"):
+                    try:
+                        content = file_path.read_text(encoding='utf-8')
+                        relative_path = str(file_path.relative_to(self.project_root))
+                        backend_src_files[relative_path] = content
+                        print(f"  [CODE AWARENESS] Read backend: {relative_path} ({len(content)} chars)")
+                    except Exception as e:
+                        print(f"  [CODE AWARENESS] Error reading {file_path}: {e}")
+                
+                for file_path in backend_src_path.rglob("*.module.ts"):
+                    try:
+                        content = file_path.read_text(encoding='utf-8')
+                        relative_path = str(file_path.relative_to(self.project_root))
+                        backend_src_files[relative_path] = content
+                        print(f"  [CODE AWARENESS] Read backend: {relative_path} ({len(content)} chars)")
+                    except Exception as e:
+                        print(f"  [CODE AWARENESS] Error reading {file_path}: {e}")
+        
+        print(f"[MANAGER] Loaded {len(backend_src_files)} backend source files")
+        
+        # ============================================================
+        # STEP 4: Build comprehensive integration context
+        # ============================================================
         integration_context = {
             "api_contract": api_contract,
-            "frontend_api_integration": frontend_api_integration,
             "frontend_manifest": frontend_manifest,
             "backend_manifest": backend_manifest,
             "tech_stack": self.project_scope.get('tech_stack', {}),
-            "project_description": self.project_scope.get('description', '')
+            "project_description": self.project_scope.get('description', ''),
+            "frontend_src_files": frontend_src_files,  # ACTUAL CODE
+            "backend_src_files": backend_src_files,    # ACTUAL CODE
+            "frontend_src_summary": {
+                path: f"{len(content)} chars, {content.count(chr(10))} lines"
+                for path, content in frontend_src_files.items()
+            },
+            "backend_src_summary": {
+                path: f"{len(content)} chars, {content.count(chr(10))} lines"
+                for path, content in backend_src_files.items()
+            }
         }
         
-        # Build the integration prompt
-        system_prompt = """You are a BACKEND API INTEGRATION AGENT in the MUMMY multi-agent system.
-Your task is to ensure proper API connections between the frontend and backend layers.
+        # ============================================================
+        # STEP 5: Build the CODE AWARENESS integration prompt
+        # ============================================================
+        system_prompt = """You are a CODE AWARENESS BACKEND API INTEGRATION AGENT in the MUMMY multi-agent system.
 
-IMPORTANT RULES:
-1. Review the API contract and ensure all endpoints are properly connected
-2. Generate any missing API service files for the frontend
-3. Ensure CORS configuration is correct
-4. Verify authentication flow between frontend and backend
-5. Generate API client code if needed
+YOUR TASK: Analyze actual source code from both frontend and backend, then generate the necessary integration files to connect them properly.
 
-Output a complete integration manifest with:
-- List of connected endpoints
-- API client files generated
-- Authentication configuration
-- Any integration issues found and fixed
+CRITICAL RULES:
+1. CODE AWARENESS: You have access to ACTUAL source files from both frontend and backend
+2. Read and analyze the provided source code to understand:
+   - Backend: API endpoints, DTOs (Data Transfer Objects), entities, authentication
+   - Frontend: Existing API calls, types, hooks, services
+3. Generate ACCURATE integration code based on the ACTUAL implementations
+4. OUTPUT REAL CODE FILES - not CLI commands, not explanations
+5. Use the EXACT same types and structures as defined in the backend DTOs
+6. Ensure API client methods match the backend controller endpoints exactly
+
+OUTPUT FORMAT - STRICTLY FOLLOW THIS FORMAT FOR EACH FILE:
+
+```typescript
+// File: frontend/src/services/api.ts
+import axios from 'axios';
+// ... actual implementation here
+```
+
+```typescript
+// File: frontend/src/types/api.ts
+export interface User {
+  // ... types matching backend DTOs
+}
+```
+
+```typescript
+// File: frontend/src/services/api.service.ts
+// Service layer for API calls
+export const apiService = {
+  // ... service methods
+};
+```
+
+CRITICAL REQUIREMENTS:
+- EACH FILE MUST BE IN ITS OWN CODE BLOCK
+- The `// File: path/to/file.ts` comment MUST be the FIRST LINE inside each code block
+- Do NOT put multiple files in one code block
+- Do NOT use any other format - use ONLY the format shown above
+- The code must be COMPLETE and WORKING - no placeholders
+
+You MUST generate ACTUAL CODE FILES that will be written to the project.
+Do not generate CLI commands or installation instructions.
 """
         
-        user_message = f"""Connect the frontend and backend APIs for this full-stack application.
+        # Prepare file summaries for the prompt (to avoid token overflow)
+        frontend_files_summary = "\n".join([
+            f"- {path}: {summary}"
+            for path, summary in integration_context["frontend_src_summary"].items()
+        ]) or "No frontend source files found"
+        
+        backend_files_summary = "\n".join([
+            f"- {path}: {summary}"
+            for path, summary in integration_context["backend_src_summary"].items()
+        ]) or "No backend source files found"
+        
+        # Include full content of key files (limit to prevent token overflow)
+        key_frontend_content = ""
+        for path, content in list(frontend_src_files.items())[:5]:  # Limit to first 5 files
+            key_frontend_content += f"\n\n=== {path} ===\n{content[:2000]}..."  # First 2000 chars
+        
+        key_backend_content = ""
+        for path, content in list(backend_src_files.items())[:5]:  # Limit to first 5 files
+            key_backend_content += f"\n\n=== {path} ===\n{content[:2000]}..."  # First 2000 chars
+        
+        user_message = f"""Generate API integration files to connect the frontend and backend.
 
 PROJECT DESCRIPTION:
 {integration_context.get('project_description', 'N/A')}
@@ -2052,50 +2306,104 @@ Frontend: {integration_context.get('tech_stack', {}).get('frontend_framework', '
 Backend: {integration_context.get('tech_stack', {}).get('backend_framework', 'Unknown')}
 
 API CONTRACT:
-{api_contract or 'Not available'}
+{api_contract or 'Not available - analyze backend controllers to determine endpoints'}
 
-FRONTEND API INTEGRATION:
-{frontend_api_integration or 'Not available'}
+FRONTEND SOURCE FILES FOUND:
+{frontend_files_summary}
 
-Generate the complete API integration layer to connect frontend and backend.
+BACKEND SOURCE FILES FOUND:
+{backend_files_summary}
+
+KEY FRONTEND CODE:
+{key_frontend_content or 'No frontend code available'}
+
+KEY BACKEND CODE (Controllers & DTOs):
+{key_backend_content or 'No backend code available'}
+
+YOUR TASK:
+1. Analyze the backend controllers to identify all API endpoints
+2. Analyze backend DTOs to understand request/response types
+3. Check if frontend already has API client code
+4. Generate or update the following integration files (MUST create ALL of these):
+   - frontend/src/services/api.ts (API client with axios interceptors - REQUIRED)
+   - frontend/src/types/api.ts (TypeScript types matching backend DTOs - REQUIRED)
+   - frontend/src/services/api.service.ts (Service layer with authService, userService, projectService, etc. - REQUIRED)
+   - frontend/src/hooks/useApi.ts (React hooks for API calls, if React - REQUIRED)
+   - Any missing API configuration (CORS, base URL, auth headers)
+
+IMPORTANT FILES TO CREATE:
+- api.ts: Should contain the axios client instance with request/response interceptors for auth tokens
+- api.ts: Should have methods like get(), post(), patch(), put(), delete()
+- api.ts: Should handle token refresh automatically
+- api.service.ts: Should export authService, userService, projectService, taskService, teamService
+- api.ts: Should export ApiError interface
+
+CRITICAL: Each file must be in its own code block with `// File: path/to/file` as the FIRST LINE inside the code block!
+Example:
+```typescript
+// File: frontend/src/services/api.ts
+import axios from 'axios';
+// ... actual code here
+```
+
+Generate COMPLETE, WORKING code files. Do not use placeholders.
 """
         
-        # Get agent config
+        # ============================================================
+        # STEP 6: Call AI to generate integration code
+        # ============================================================
         agent_config = self.config['agents'].get('backend_integration', {})
         if not agent_config:
             agent_config = self.config['agents'].get('backend_coding', {})
+        
+        print(f"[MANAGER] Calling AI for code awareness integration ({len(user_message)} chars context)...")
         
         response = self.ai_interface.call_model(
             system_prompt=system_prompt,
             user_message=user_message,
             model=agent_config.get('model', 'claude-sonnet-4-20250514'),
             provider=agent_config.get('provider', 'anthropic'),
-            max_tokens=8000,
+            max_tokens=16000,  # Increased for complex integration code
             temperature=0.2,
-            agent_name="backend_api_integration",
+            agent_name="code_awareness_backend_api_integration",
             timeout=self.timeout_per_phase
         )
         
         content = response.get('content', '')
-        print(f"[MANAGER] Backend API integration response: {len(content)} characters")
+        print(f"[MANAGER] Code awareness integration response: {len(content)} characters")
         
-        # Save integration artifact
+        # ============================================================
+        # STEP 7: Save artifact and materialize files
+        # ============================================================
         self.artifact_manager.save_artifact(
             "coding/BACKEND_API_INTEGRATION_COMPLETE.json",
-            content
+            {
+                "response": content,
+                "frontend_files_analyzed": list(frontend_src_files.keys()),
+                "backend_files_analyzed": list(backend_src_files.keys()),
+                "timestamp": datetime.now().isoformat()
+            }
         )
         
-        # Materialize any integration files
-        self._materialize_integration_files(content)
+        # Materialize the integration files (writes actual code files)
+        files_created = self._materialize_integration_files(content)
         
-        print("[MANAGER] Backend API integration phase complete!")
+        # If no files were created from AI response, use fallback from FRONTEND_API_INTEGRATION.json
+        if files_created == 0:
+            print("[MANAGER] No files extracted from AI response, using fallback from artifacts...")
+            files_created = self._create_integration_files_from_artifact()
+        
+        print(f"[MANAGER] Code awareness integration complete! Created/updated {files_created} files.")
     
-    def _materialize_integration_files(self, content: str):
+    def _materialize_integration_files(self, content: str) -> int:
         """Materialize integration files from the API integration response.
         
         Supports all known AI output formats: WRITE_FILE operations, File: markers
         (inside/outside code blocks), markdown headers, and bare code blocks.
         Gracefully ignores READ_FILE operations.
+        
+        Returns:
+            int: Number of files created/updated
         """
         import re
         
@@ -2122,7 +2430,7 @@ Generate the complete API integration layer to connect frontend and backend.
                 files_created += 1
                 print(f"[MANAGER] Created integration file (WRITE_FILE): {filename}")
             if files_created > 0:
-                return
+                return files_created
         
         # Pattern 1: File: marker INSIDE code block (comment-prefixed)
         inside_blocks = re.findall(
@@ -2146,7 +2454,7 @@ Generate the complete API integration layer to connect frontend and backend.
                 files_created += 1
                 print(f"[MANAGER] Created integration file: {filename}")
             if files_created > 0:
-                return
+                return files_created
         
         # Pattern 2: File: marker BEFORE/OUTSIDE code block
         external_file_blocks = re.findall(
@@ -2170,7 +2478,7 @@ Generate the complete API integration layer to connect frontend and backend.
                 files_created += 1
                 print(f"[MANAGER] Created integration file: {filename}")
             if files_created > 0:
-                return
+                return files_created
         
         # Fallback: Parse code blocks — skip READ_FILE operations
         code_blocks = re.findall(r'```(\w+)?\n(.*?)```', content, re.DOTALL)
@@ -2210,6 +2518,314 @@ Generate the complete API integration layer to connect frontend and backend.
                 print(f"[MANAGER] WARNING: Integration response contained only READ_FILE operations (model confused protocol)")
             else:
                 print(f"[MANAGER] WARNING: No integration files extracted from {len(content)} char response")
+        
+        return files_created
+    
+    def _create_integration_files_from_artifact(self) -> int:
+        """
+        Create integration files from FRONTEND_API_INTEGRATION.json artifact.
+        
+        This is a fallback method that ensures API integration files are always created
+        even when the AI doesn't output proper file markers. It reads the integration
+        configuration from the artifact and writes actual code files to the codebase.
+        
+        Returns:
+            Number of files created
+        """
+        files_created = 0
+        
+        try:
+            # Read the FRONTEND_API_INTEGRATION.json artifact
+            integration_content = self.artifact_manager.read_artifact("coding/FRONTEND_API_INTEGRATION.json")
+            integration = json.loads(integration_content) if isinstance(integration_content, str) else integration_content
+        except Exception as e:
+            print(f"[MANAGER] Could not read FRONTEND_API_INTEGRATION.json: {e}")
+            # Try to create from API_CONTRACT.json instead
+            try:
+                api_contract_content = self.artifact_manager.read_artifact("coding/API_CONTRACT.json")
+                api_contract = json.loads(api_contract_content) if isinstance(api_contract_content, str) else api_contract_content
+                integration = {
+                    "baseUrl": api_contract.get("baseUrl", "http://localhost:3000/api"),
+                    "port": api_contract.get("port", 3000),
+                    "endpoints": api_contract.get("endpoints", [])
+                }
+            except Exception as e2:
+                print(f"[MANAGER] Could not read API_CONTRACT.json either: {e2}")
+                return 0
+        
+        # Determine frontend root directory
+        frontend_subdir = self.config.get('templates', {}).get('frontend_subdir', 'frontend')
+        frontend_root = self.project_root / frontend_subdir
+        if not frontend_root.exists():
+            frontend_root = self.project_root
+        
+        # Extract backend port from baseUrl
+        base_url = integration.get('baseUrl', 'http://localhost:3000/api')
+        port_match = re.search(r'localhost:(\d+)', base_url)
+        backend_port = int(port_match.group(1)) if port_match else 3000
+        
+        # Create src/lib directory
+        lib_dir = frontend_root / "src" / "lib"
+        lib_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Create src/services directory
+        services_dir = frontend_root / "src" / "services"
+        services_dir.mkdir(parents=True, exist_ok=True)
+        
+        # 1. Create src/lib/api.ts (main API client)
+        # Default API client code in case artifact doesn't have it
+        default_api_client = f"""import axios from 'axios';
+
+const API_BASE_URL = 'http://localhost:{backend_port}/api';
+
+const apiClient = axios.create({{ baseURL: API_BASE_URL }});
+
+// JWT Token Interceptor
+apiClient.interceptors.request.use((config) => {{
+    const token = localStorage.getItem('auth_token');
+    if (token) {{
+        config.headers.Authorization = `Bearer `${{token}}`;
+    }}
+    return config;
+}});
+
+// Response interceptor for error handling
+apiClient.interceptors.response.use(
+    (response) => response,
+    (error) => {{
+        if (error.response?.status === 401) {{
+            localStorage.removeItem('auth_token');
+            window.location.href = '/login';
+        }}
+        return Promise.reject(error);
+    }}
+);
+
+export const setAuthToken = (token: string) => {{
+    localStorage.setItem('auth_token', token);
+}};
+
+export const clearAuthToken = () => {{
+    localStorage.removeItem('auth_token');
+}};
+
+export const getAuthToken = () => {{
+    return localStorage.getItem('auth_token');
+}};
+
+export default apiClient;"""
+        
+        api_client_code = integration.get('apiClientCode', default_api_client)
+        
+        api_file = lib_dir / "api.ts"
+        api_file.write_text(api_client_code, encoding='utf-8')
+        self.all_materialized_files.add(str(frontend_root.relative_to(self.project_root)) + "/src/lib/api.ts")
+        files_created += 1
+        print(f"[MANAGER] Created integration file: src/lib/api.ts")
+        
+        # 2. Create src/lib/api.types.ts (TypeScript types)
+        endpoints = integration.get('endpoints', {})
+        types_code = """// API Types generated from backend contracts
+
+export interface ApiResponse<T = any> {{
+    success: boolean;
+    data?: T;
+    message?: string;
+    error?: string;
+}}
+
+export interface PaginatedResponse<T> extends ApiResponse<T[]> {{
+    total: number;
+    page: number;
+    limit: number;
+}}
+"""
+        
+        # Add types for each endpoint if available
+        # Handle both dict and list formats for endpoints
+        if isinstance(endpoints, dict):
+            for ep_name, ep_data in endpoints.items():
+                if isinstance(ep_data, dict):
+                    method = ep_data.get('method', 'GET')
+                    path = ep_data.get('path', '')
+                    types_code += f"""
+
+export interface {ep_name.title().replace('_', '')}Request {{
+    // Request type for {method} {path}
+}}
+
+export interface {ep_name.title().replace('_', '')}Response {{
+    // Response type for {method} {path}
+}}
+"""
+        elif isinstance(endpoints, list):
+            for ep in endpoints:
+                if isinstance(ep, dict):
+                    method = ep.get('method', 'GET')
+                    path = ep.get('path', '')
+                    ep_name = path.replace("/", "_").lstrip("_")
+                    types_code += f"""
+
+export interface {ep_name.title().replace('_', '')}Request {{
+    // Request type for {method} {path}
+}}
+
+export interface {ep_name.title().replace('_', '')}Response {{
+    // Response type for {method} {path}
+}}
+"""
+        
+        types_file = lib_dir / "api.types.ts"
+        types_file.write_text(types_code, encoding='utf-8')
+        self.all_materialized_files.add(str(frontend_root.relative_to(self.project_root)) + "/src/lib/api.types.ts")
+        files_created += 1
+        print(f"[MANAGER] Created integration file: src/lib/api.types.ts")
+        
+        # 3. Create src/services/api.service.ts (API service layer)
+        auth_config = integration.get('auth', {})
+        token_key = auth_config.get('tokenKey', 'auth_token')
+        login_endpoint = auth_config.get('loginEndpoint', '/auth/login')
+        register_endpoint = auth_config.get('registerEndpoint', '/auth/register')
+        
+        # Build the service code - use double braces to escape in f-string
+        service_code = f"""// API Service Layer - Generated by MUMMY
+import apiClient, {{ setAuthToken, clearAuthToken, getAuthToken }} from '@/lib/api';
+
+// Auth Service
+export const authService = {{
+    login: async (email: string, password: string) => {{
+        const response = await apiClient.post('{login_endpoint}', {{ email, password }});
+        if (response.data.token) {{
+            setAuthToken(response.data.token);
+        }}
+        return response.data;
+    }},
+    
+    register: async (email: string, password: string, name: string) => {{
+        const response = await apiClient.post('{register_endpoint}', {{ email, password, name }});
+        if (response.data.token) {{
+            setAuthToken(response.data.token);
+        }}
+        return response.data;
+    }},
+    
+    logout: () => {{
+        clearAuthToken();
+    }},
+    
+    getCurrentUser: async () => {{
+        const response = await apiClient.get('/auth/me');
+        return response.data;
+    }},
+    
+    isAuthenticated: () => {{
+        return !!getAuthToken();
+    }}
+}};
+
+// Generic API service methods
+export const apiService = {{
+    get: async <T>(url: string) => {{
+        const response = await apiClient.get<T>(url);
+        return response.data;
+    }},
+    
+    post: async <T>(url: string, data: any) => {{
+        const response = await apiClient.post<T>(url, data);
+        return response.data;
+    }},
+    
+    put: async <T>(url: string, data: any) => {{
+        const response = await apiClient.put<T>(url, data);
+        return response.data;
+    }},
+    
+    patch: async <T>(url: string, data: any) => {{
+        const response = await apiClient.patch<T>(url, data);
+        return response.data;
+    }},
+    
+    delete: async <T>(url: string) => {{
+        const response = await apiClient.delete<T>(url);
+        return response.data;
+    }}
+}};
+
+export default apiService;"""
+        
+        service_file = services_dir / "api.service.ts"
+        service_file.write_text(service_code, encoding='utf-8')
+        self.all_materialized_files.add(str(frontend_root.relative_to(self.project_root)) + "/src/services/api.service.ts")
+        files_created += 1
+        print(f"[MANAGER] Created integration file: src/services/api.service.ts")
+        
+        # 4. Create src/hooks/useApi.ts if React
+        hooks_dir = frontend_root / "src" / "hooks"
+        hooks_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Note: Using double braces {{ }} in Python string to produce single braces { } in output
+        use_api_code = """// useApi Hook - Generated by MUMMY
+import { useState, useEffect, useCallback } from 'react';
+import apiService from '@/services/api.service';
+
+export function useApi<T>(url: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET', immediate = false) {
+    const [data, setData] = useState<T | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<Error | null>(null);
+    
+    const execute = useCallback(async (body?: any) => {
+        setLoading(true);
+        setError(null);
+        try {
+            let result: T;
+            switch (method) {
+                case 'GET':
+                    result = await apiService.get<T>(url);
+                    break;
+                case 'POST':
+                    result = await apiService.post<T>(url, body);
+                    break;
+                case 'PUT':
+                    result = await apiService.put<T>(url, body);
+                    break;
+                case 'PATCH':
+                    result = await apiService.patch<T>(url, body);
+                    break;
+                case 'DELETE':
+                    result = await apiService.delete<T>(url);
+                    break;
+                default:
+                    throw new Error(`Unsupported method: ${method}`);
+            }
+            setData(result);
+            return result;
+        } catch (err: any) {
+            setError(err);
+            throw err;
+        } finally {
+            setLoading(false);
+        }
+    }, [url, method]);
+    
+    useEffect(() => {
+        if (immediate && method === 'GET') {
+            execute();
+        }
+    }, [immediate, method, execute]);
+    
+    return { data, loading, error, execute };
+}
+
+export default useApi;"""
+        
+        use_api_file = hooks_dir / "useApi.ts"
+        use_api_file.write_text(use_api_code, encoding='utf-8')
+        self.all_materialized_files.add(str(frontend_root.relative_to(self.project_root)) + "/src/hooks/useApi.ts")
+        files_created += 1
+        print(f"[MANAGER] Created integration file: src/hooks/useApi.ts")
+        
+        print(f"[MANAGER] Created {files_created} integration files from artifact fallback")
+        return files_created
     
     def _execute_backend_coding_single_phase(self):
         """Single-phase backend coding (original approach)"""
@@ -2247,11 +2863,15 @@ Generate the complete API integration layer to connect frontend and backend.
         Execute backend coding in multiple phases to avoid token limit issues.
         
         Phases:
-        1. MODELS - Data models & schemas
-        2. ROUTES - API routes/endpoints
-        3. CONTROLLERS - Business logic
-        4. MIDDLEWARE - Auth, validation, logging
-        5. INTEGRATION - API contract & frontend integration
+        1. PROJECT_SETUP - Project configuration (package.json, tsconfig, nest-cli.json)
+        2. DATABASE - Database configuration, connections, migrations
+        3. MODELS - Data models & schemas
+        4. ROUTES - API routes/endpoints
+        5. CONTROLLERS - Request handlers
+        6. SERVICES - Business logic layer
+        7. MIDDLEWARE - Auth, validation, logging
+        8. SECURITY - Security layer (authentication, authorization, encryption)
+        9. INTEGRATION - API contract & frontend integration
         """
         print("[MANAGER] Executing BACKEND CODING (Multi-Phase)...")
         
@@ -2270,14 +2890,17 @@ Generate the complete API integration layer to connect frontend and backend.
             "project_description": project_description,  # CRITICAL: Pass domain context
         }
         
-        # Execute each phase sequentially - SERVICES phase is CRITICAL and was missing!
+        # Execute each phase sequentially - ALL phases included for complete backend
         phases = [
-            BackendPhase.MODELS,
-            BackendPhase.ROUTES,
-            BackendPhase.CONTROLLERS,
-            BackendPhase.SERVICES,      # CRITICAL: Business logic layer - was missing!
-            BackendPhase.MIDDLEWARE,
-            BackendPhase.INTEGRATION
+            BackendPhase.PROJECT_SETUP,  # Project configuration (package.json, tsconfig, etc.)
+            BackendPhase.DATABASE,       # Database configuration, connections, migrations
+            BackendPhase.MODELS,         # Data models & schemas
+            BackendPhase.ROUTES,         # API routes/endpoints
+            BackendPhase.CONTROLLERS,    # Request handlers
+            BackendPhase.SERVICES,       # CRITICAL: Business logic layer - was missing!
+            BackendPhase.MIDDLEWARE,     # Auth, validation, logging
+            BackendPhase.SECURITY,       # Security layer (authentication, authorization)
+            BackendPhase.INTEGRATION     # API integration layer
         ]
         
         # Get tracker for phase signaling
@@ -2311,6 +2934,11 @@ Generate the complete API integration layer to connect frontend and backend.
                 if validation_errors:
                     print(f"[MANAGER] WARNING: Phase {phase.value} validation issues: {'; '.join(validation_errors)}")
                     self._recover_backend_phase(phase, validation_errors, phase_context)
+                    validation_errors = self._validate_backend_phase(phase, phase_result)
+                    if validation_errors:
+                        raise WorkflowException(
+                            f"Backend {phase.value} phase failed validation after recovery: {'; '.join(validation_errors)}"
+                        )
                 
                 # Update context with phase results
                 phase_context[f"{phase.value}_result"] = phase_result
@@ -2337,11 +2965,7 @@ Generate the complete API integration layer to connect frontend and backend.
                         _phase_tracker.end_phase("backend", phase_name, 0)
                     except Exception:
                         pass
-                if phase == BackendPhase.MODELS:
-                    raise WorkflowException(f"Backend models phase failed: {str(e)}")
-                else:
-                    print(f"[MANAGER] Attempting to continue despite phase failure...")
-                    phase_context[f"{phase.value}_result"] = {"success": False, "error": str(e)}
+                raise WorkflowException(f"Backend {phase.value} phase failed: {str(e)}")
         
         # Generate final manifest
         self._generate_backend_multi_phase_manifest(phase_context)
@@ -2353,9 +2977,20 @@ Generate the complete API integration layer to connect frontend and backend.
         print("[MANAGER] Multi-phase backend generation complete!")
     
     def _execute_backend_phase(self, phase: BackendPhase, context: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute a single backend generation phase"""
+        """Execute a single backend generation phase with TODO list generation first"""
         
         phase_config = BACKEND_PHASES_CONFIG[phase]
+        
+        # CRITICAL: Generate TODO list BEFORE coding to prevent forgetting files
+        todo_artifact = self._generate_phase_todo("backend", phase, context)
+        if todo_artifact:
+            # Read TODO and include in context
+            try:
+                todo_content = self.artifact_manager.read_artifact(todo_artifact)
+                context["current_phase_todo"] = todo_content
+                print(f"[MANAGER] Including TODO list in phase context")
+            except Exception as e:
+                print(f"[MANAGER] WARNING: Could not read TODO artifact: {e}")
         
         # Build phase-specific prompt
         system_prompt = self._build_backend_phase_prompt(phase, context)
@@ -2390,10 +3025,46 @@ Generate the complete API integration layer to connect frontend and backend.
         
         # Materialize any files missed by streaming extractor (fallback)
         materialized_files = self._materialize_phase_files(phase, content)
+        materialized_files = self._enforce_todo_completion_or_raise(
+            "backend",
+            phase,
+            todo_artifact,
+            materialized_files,
+            context,
+        )
+        todo_artifact = None
         
-        # Read generated file contents for inter-phase context passing
+        # Initialize files_content dict for inter-phase context passing
         # CRITICAL: The INTEGRATION phase needs actual file contents to extract endpoints
         files_content = {}
+        
+        # CRITICAL: Verify TODO completion and regenerate missing files immediately
+        if todo_artifact:
+            missing_files = self._verify_todo_completion(todo_artifact, materialized_files)
+            
+            if missing_files:
+                print(f"[MANAGER] ⚠️ Phase {phase.value} incomplete - {len(missing_files)} TODO files missing")
+                
+                # Immediately regenerate missing files
+                new_files = self._regenerate_missing_todo_files(
+                    "backend", phase, missing_files, context
+                )
+                
+                # Add newly generated files to the list
+                materialized_files.extend(new_files)
+                
+                # Read newly generated file contents
+                for file_path in new_files:
+                    try:
+                        full_path = self.project_root / file_path
+                        if full_path.exists():
+                            files_content[file_path] = full_path.read_text(encoding='utf-8')
+                    except Exception as e:
+                        print(f"[MANAGER] Warning: Could not read {file_path}: {e}")
+                
+                print(f"[MANAGER] ✓ Phase {phase.value} now complete with {len(materialized_files)} total files")
+        
+        # Read generated file contents for inter-phase context passing
         for file_path in materialized_files:
             try:
                 full_path = self.project_root / file_path
@@ -2410,17 +3081,410 @@ Generate the complete API integration layer to connect frontend and backend.
             "phase": phase.value
         }
     
+    def _verify_todo_completion(self, todo_artifact_path: str, generated_files: List[str]) -> List[Dict[str, Any]]:
+        """
+        Verify that all files in the TODO list were generated.
+        
+        Args:
+            todo_artifact_path: Path to the TODO artifact JSON file
+            generated_files: List of file paths that were actually generated
+            
+        Returns:
+            List of missing file dicts with keys: file_path, purpose, priority
+        """
+        import json
+        from pathlib import Path
+        
+        try:
+            # Read the TODO artifact
+            todo_content = self.artifact_manager.read_artifact(todo_artifact_path)
+            todo_data = json.loads(todo_content)
+            
+            todo_items = todo_data.get('todo_items', [])
+            missing_files = []
+            
+            # Normalize generated files for comparison (handle different path formats)
+            normalized_generated = set()
+            for f in generated_files:
+                # Normalize to forward slashes and remove leading prefixes
+                normalized = f.replace('\\', '/').lstrip('/')
+                normalized_generated.add(normalized)
+                # Also add without backend/ prefix for matching
+                if normalized.startswith('backend/'):
+                    normalized_generated.add(normalized[8:])
+                if normalized.startswith('frontend/'):
+                    normalized_generated.add(normalized[9:])
+            
+            for item in todo_items:
+                file_path = item.get('file_path', '')
+                # Normalize the TODO file path
+                normalized_todo = file_path.replace('\\', '/').lstrip('/')
+                
+                # Check if file was generated
+                found = False
+                for generated in normalized_generated:
+                    if normalized_todo in generated or generated in normalized_todo:
+                        found = True
+                        break
+                    # Also check if the filename matches
+                    if normalized_todo.split('/')[-1] == generated.split('/')[-1]:
+                        found = True
+                        break
+                
+                if not found:
+                    # Check if file actually exists on disk (final verification)
+                    full_path = self.project_root / file_path
+                    if not full_path.exists():
+                        missing_files.append({
+                            'file_path': file_path,
+                            'purpose': item.get('purpose', 'Unknown'),
+                            'priority': item.get('priority', 'medium')
+                        })
+            
+            if missing_files:
+                print(f"[MANAGER] ⚠️ TODO verification found {len(missing_files)} missing files:")
+                for mf in missing_files[:10]:  # Show first 10
+                    print(f"  - {mf['file_path']}: {mf['purpose']}")
+                if len(missing_files) > 10:
+                    print(f"  ... and {len(missing_files) - 10} more")
+            
+            return missing_files
+            
+        except Exception as e:
+            print(f"[MANAGER] WARNING: Could not verify TODO completion: {e}")
+            return []
+
+    def _dedupe_file_paths(self, file_paths: List[str]) -> List[str]:
+        """Preserve order while removing duplicate file paths."""
+        return list(dict.fromkeys(file_paths))
+
+    def _enforce_todo_completion_or_raise(
+        self,
+        phase_type: str,
+        phase: Any,
+        todo_artifact: Optional[str],
+        materialized_files: List[str],
+        context: Dict[str, Any],
+    ) -> List[str]:
+        """Require full TODO completion for a phase before allowing progress."""
+        materialized_files = self._dedupe_file_paths(materialized_files)
+        if not todo_artifact:
+            return materialized_files
+
+        missing_files = self._verify_todo_completion(todo_artifact, materialized_files)
+        if not missing_files:
+            return materialized_files
+
+        print(f"[MANAGER] WARNING: Phase {phase.value} incomplete - {len(missing_files)} TODO files missing")
+
+        recovered_files = self._regenerate_missing_todo_files(
+            phase_type,
+            phase,
+            missing_files,
+            context,
+        )
+        materialized_files.extend(recovered_files)
+        materialized_files = self._dedupe_file_paths(materialized_files)
+
+        remaining_missing = self._verify_todo_completion(todo_artifact, materialized_files)
+        if remaining_missing:
+            missing_paths = ", ".join(item['file_path'] for item in remaining_missing[:5])
+            if len(remaining_missing) > 5:
+                missing_paths += ", ..."
+            raise WorkflowException(
+                f"{phase_type.capitalize()} phase {phase.value} failed strict TODO enforcement: "
+                f"{len(remaining_missing)} TODO files are still missing after recovery ({missing_paths})"
+            )
+
+        print(f"[MANAGER] Phase {phase.value} TODO list fully completed with {len(materialized_files)} total files")
+        return materialized_files
+    
+    def _regenerate_missing_todo_files(self, phase_type: str, phase: Any,
+                                        missing_files: List[Dict[str, Any]],
+                                        context: Dict[str, Any]) -> List[str]:
+        """
+        Immediately regenerate missing TODO files for the current phase.
+        
+        This is called right after a phase completes if TODO verification found missing files.
+        It generates a targeted prompt to create only the missing files.
+        
+        Args:
+            phase_type: 'backend' or 'frontend'
+            phase: The phase enum value
+            missing_files: List of missing file dicts from TODO verification
+            context: Current phase context
+            
+        Returns:
+            List of newly generated file paths
+        """
+        if not missing_files:
+            return []
+        
+        print(f"[MANAGER] 🔄 Regenerating {len(missing_files)} missing TODO files immediately...")
+        
+        # Build a targeted prompt for just the missing files
+        is_backend = phase_type == "backend"
+        
+        if is_backend:
+            phase_config = BACKEND_PHASES_CONFIG.get(phase, {})
+            phase_name = phase_config.get('name', phase.value if hasattr(phase, 'value') else str(phase))
+        else:
+            phase_config = FRONTEND_PHASES_CONFIG.get(phase, {})
+            phase_name = phase_config.get('name', phase.value if hasattr(phase, 'value') else str(phase))
+        
+        # Build list of missing files with their purposes
+        missing_files_desc = "\n".join([
+            f"- {mf['file_path']} (Priority: {mf.get('priority', 'medium')}): {mf.get('purpose', 'Unknown')}"
+            for mf in missing_files
+        ])
+        
+        # Get existing code context for reference
+        existing_code_ctx = self._get_existing_code_context(phase_type)
+        example_path = "backend/src/path/to/file.ts" if is_backend else "frontend/src/path/to/file.tsx"
+        
+        # Build the regeneration prompt
+        system_prompt = """================================================================================
+🚨🚨🚨 CRITICAL: GENERATE MISSING FILES IMMEDIATELY - NO CONVERSATION 🚨🚨🚨
+================================================================================
+
+You are a CODE GENERATION AGENT. Your ONLY task is to generate the MISSING FILES listed below.
+
+DO NOT write explanations, planning, or thought processes.
+DO NOT use <arg_key> blocks or reasoning blocks.
+START IMMEDIATELY with code files using the EXACT format below.
+
+OUTPUT FORMAT - Use this format for EACH file:
+```typescript
+// File: {example_path}
+import ...
+```
+
+Generate ALL missing files. Do not skip any!
+================================================================================
+"""
+        system_prompt = system_prompt.format(example_path=example_path)
+        
+        user_message = f"""The previous code generation phase missed the following files:
+
+=== MISSING FILES TO GENERATE NOW ===
+{missing_files_desc}
+
+=== EXISTING CODE CONTEXT (for reference) ===
+{existing_code_ctx[:3000]}
+
+=== TASK ===
+Generate ALL {len(missing_files)} missing files listed above.
+Each file MUST be complete and functional.
+Use the existing code context to maintain consistency.
+
+START IMMEDIATELY with the first missing file."""
+
+        # Get agent config
+        phase_agent_name = f"{phase_type}_{phase.value}" if is_backend else f"frontend_{phase.value}"
+        agent_config = self.config['agents'].get(phase_agent_name, {})
+        if not agent_config:
+            agent_config = self.config['agents'].get(f'{phase_type}_coding', {})
+        
+        # Use streaming to generate missing files
+        content = self._stream_phase_with_extraction(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+            provider=agent_config.get('provider', 'anthropic'),
+            max_tokens=8000,  # Smaller since we're only generating missing files
+            temperature=0.1,
+            agent_name=f"{phase_agent_name}_todo_recovery",
+            is_frontend=not is_backend,
+            phase_name=f"{phase.value}_todo_recovery"
+        )
+        
+        # Materialize any files that weren't caught by streaming
+        new_files = self._materialize_phase_files(phase, content)
+        
+        # CRITICAL FIX: Verify that materialized files actually exist on disk
+        # Streaming extraction may have added files to the list that weren't actually written
+        verified_files = []
+        for file_path in new_files:
+            full_path = self.project_root / file_path
+            if full_path.exists():
+                verified_files.append(file_path)
+            else:
+                print(f"[MANAGER] ⚠️ TODO recovery: File reported as generated but not on disk: {file_path}")
+        
+        if len(verified_files) < len(new_files):
+            print(f"[MANAGER] ⚠️ TODO recovery: Only {len(verified_files)}/{len(new_files)} files verified on disk")
+        
+        new_files = verified_files
+
+        print(f"[MANAGER] ✓ TODO recovery generated {len(new_files)} files")
+        
+        return new_files
+    
+    def _get_existing_code_context(self, phase_type: str) -> str:
+        """Get context from existing generated code for reference."""
+        context_parts = []
+        
+        subdir = "backend" if phase_type == "backend" else "frontend"
+        src_dir = self.project_root / subdir / "src"
+        
+        if src_dir.exists():
+            # Get a sample of existing files for context
+            for ext in ['*.ts', '*.tsx', '*.js', '*.jsx']:
+                for f in list(src_dir.rglob(ext))[:5]:  # Limit to 5 files per extension
+                    try:
+                        content = f.read_text(encoding='utf-8')
+                        relative_path = f.relative_to(self.project_root)
+                        context_parts.append(f"// File: {relative_path}\n{content[:500]}...\n")
+                    except Exception:
+                        pass
+        
+        return "\n".join(context_parts[:10])  # Limit total context
+    
+    def _generate_phase_todo(self, phase_type: str, phase: Any, context: Dict[str, Any]) -> str:
+        """
+        Generate a TODO list before each coding phase to ensure nothing is forgotten.
+        This addresses the issue of the coding agent forgetting major parts of files.
+        
+        The TODO list will be saved as an artifact and included in the coding prompt.
+        """
+        is_backend = phase_type == "backend"
+        
+        # Get phase configuration
+        if is_backend:
+            phase_config = BACKEND_PHASES_CONFIG.get(phase, {})
+            phase_name = phase_config.get('name', phase.value if hasattr(phase, 'value') else str(phase))
+            phase_description = phase_config.get('description', '')
+        else:
+            phase_config = FRONTEND_PHASES_CONFIG.get(phase, {})
+            phase_name = phase_config.get('name', phase.value if hasattr(phase, 'value') else str(phase))
+            phase_description = phase_config.get('description', '')
+        
+        print(f"[MANAGER] Generating TODO list for {phase_type} phase: {phase_name}")
+        
+        # Build the TODO generation prompt with appropriate context
+        if is_backend:
+            project_description = context.get('project_description', '')
+            architecture = context.get('architecture', '')
+            tech_stack = context.get('tech_stack', {})
+            additional_context = f"Tech Stack: {tech_stack}\n"
+        else:
+            # Frontend phases have different context
+            project_plan = context.get('project_plan', '')
+            design = context.get('design', '')
+            architecture = context.get('architecture', '')
+            project_description = project_plan[:500] if project_plan else ''
+            additional_context = f"Project Plan:\n{project_plan[:1000] if project_plan else 'Not available'}\n\nDesign:\n{design[:1000] if design else 'Not available'}"
+        
+        # Get previous phase results for context
+        previous_phases_info = ""
+        for key, value in context.items():
+            if key.endswith('_result') and isinstance(value, dict):
+                phase_label = key.replace('_result', '')
+                files = value.get('materialized_files', [])
+                if files:
+                    previous_phases_info += f"\n- {phase_label}: {len(files)} files generated"
+        
+        todo_prompt = f"""You are a PLANNING AGENT in the MUMMY multi-agent system.
+Your task is to generate a detailed TODO list for the {phase_name} phase.
+
+=== PROJECT CONTEXT ===
+Project Description:
+{project_description if project_description else 'Not available'}
+
+{additional_context}
+
+Architecture:
+{architecture[:1500] if architecture else 'Not available'}
+
+=== PREVIOUS PHASES ===
+{previous_phases_info if previous_phases_info else 'This is the first phase'}
+
+=== CURRENT PHASE ===
+Phase Name: {phase_name}
+Phase Description: {phase_description}
+
+=== TASK ===
+Generate a comprehensive TODO list for this phase. The TODO list should:
+1. List ALL files that need to be created for this phase
+2. For each file, specify its path and purpose
+3. Include any dependencies on other files
+4. Be specific to the project domain (NOT generic)
+
+IMPORTANT: This TODO list will be used by the coding agent to ensure NO files are forgotten.
+Be extremely thorough - missing files are the most common issue!
+
+OUTPUT FORMAT:
+Generate a JSON object with the following structure:
+```json
+{{
+  "phase": "{phase_name}",
+  "todo_items": [
+    {{
+      "file_path": "backend/src/modules/users/users.service.ts",
+      "purpose": "Business logic for user operations",
+      "dependencies": ["users.entity.ts", "users.repository.ts"],
+      "priority": "high"
+    }}
+  ],
+  "summary": "Brief summary of what this phase will generate"
+}}
+```
+
+Generate ONLY the JSON - no conversational text or explanations."""
+        
+        try:
+            # Call the AI to generate the TODO list
+            response = self.ai_interface.call_model(
+                system_prompt="You are a PLANNING AGENT. Generate detailed TODO lists as JSON. NO conversational text.",
+                user_message=todo_prompt,
+                model="claude-sonnet-4-20250514",
+                provider="anthropic",
+                max_tokens=4000,
+                temperature=0.1
+            )
+            
+            # Parse the JSON response
+            import json
+            import re
+            
+            # Extract JSON from response - response is a dict with 'content' key
+            response_content = response.get('content', '') if isinstance(response, dict) else response
+            json_match = re.search(r'\{[\s\S]*\}', response_content)
+            if json_match:
+                todo_json = json_match.group(0)
+                todo_data = json.loads(todo_json)
+                
+                # Save as artifact
+                todo_artifact_path = f"coding/{phase_type}_{phase.value if hasattr(phase, 'value') else phase}_TODO.json"
+                self.artifact_manager.write_artifact(todo_artifact_path, json.dumps(todo_data, indent=2))
+                
+                # Print the TODO list
+                print(f"[MANAGER] TODO list generated for {phase_name}:")
+                for item in todo_data.get('todo_items', []):
+                    print(f"  - {item.get('file_path')}: {item.get('purpose')}")
+                
+                return todo_artifact_path
+            else:
+                print(f"[MANAGER] WARNING: Could not parse TODO JSON from response")
+                return None
+                
+        except Exception as e:
+            print(f"[MANAGER] ERROR generating TODO list: {e}")
+            return None
+    
     def _build_backend_phase_prompt(self, phase: BackendPhase, context: Dict[str, Any]) -> str:
         """Build system prompt for a specific backend phase with file-based prompt loading"""
         
         # Try to load phase-specific prompt file first (like frontend does)
         phase_prompt_files = {
             BackendPhase.PROJECT_SETUP: "backend_project_setup_prompt.txt",
+            BackendPhase.DATABASE: "backend_database_prompt.txt",
             BackendPhase.MODELS: "backend_models_prompt.txt",
             BackendPhase.ROUTES: "backend_routes_prompt.txt",
             BackendPhase.CONTROLLERS: "backend_controllers_prompt.txt",
             BackendPhase.SERVICES: "backend_services_prompt.txt",
             BackendPhase.MIDDLEWARE: None,  # Uses inline
+            BackendPhase.SECURITY: "backend_security_prompt.txt",
             BackendPhase.INTEGRATION: "backend_integration_prompt.txt",
         }
         
@@ -2486,6 +3550,20 @@ IMPORTANT RULES:
 """
         
         phase_prompts = {
+            BackendPhase.DATABASE: """
+=== PHASE: DATABASE CONFIGURATION & SETUP ===
+
+Your task is to set up the database layer.
+
+Generate:
+1. Database connection configuration (data-source.ts)
+2. Database module for NestJS
+3. ORM configuration (TypeORM/Prisma/Sequelize)
+4. Migration infrastructure
+5. Health check indicators for database
+
+DO NOT generate models yet - just database infrastructure!
+""",
             BackendPhase.MODELS: """
 === PHASE: DATA MODELS & SCHEMAS ===
 
@@ -2563,6 +3641,26 @@ Generate:
 3. Request validation middleware
 4. Logging and error handling middleware
 5. CORS and security headers
+""",
+            BackendPhase.SECURITY: """
+=== PHASE: SECURITY LAYER ===
+
+Your task is to implement comprehensive security.
+
+Generate:
+1. Authentication module with JWT strategies
+2. Authorization guards (RolesGuard, PermissionsGuard)
+3. Password hashing and validation utilities
+4. Token refresh mechanism
+5. Security utilities (encryption, token generation)
+6. Rate limiting for authentication endpoints
+
+CRITICAL REQUIREMENTS:
+- JWT strategy for token validation
+- Local strategy for username/password login
+- Auth service with login, register, refresh token methods
+- Role-based access control guards
+- Secure password hashing with bcrypt
 """,
             BackendPhase.INTEGRATION: """
 === PHASE: API INTEGRATION LAYER ===
@@ -2672,6 +3770,14 @@ Example file path format:
         """Build user task message for a specific backend phase"""
         
         task = f"Execute the {BACKEND_PHASES_CONFIG[phase]['name']} phase.\n\n"
+        
+        # CRITICAL: Include TODO list from planning phase
+        todo_content = context.get('current_phase_todo', '')
+        if todo_content:
+            task += f"=== REQUIRED TODO LIST - GENERATE ALL OF THESE FILES ===\n"
+            task += f"{todo_content}\n\n"
+            task += "IMPORTANT: You MUST generate ALL files listed in the TODO above!\n"
+            task += "Do not finish the phase until every TODO file path has been emitted as a real file.\n\n"
         
         # CRITICAL: Include project description for ALL phases to maintain domain context
         # This ensures even smaller models (7B-24B params) know the correct domain
@@ -4571,6 +5677,11 @@ export class {feature_name.capitalize()}Module {{}}
                     print(f"[MANAGER] WARNING: Phase {phase.value} validation issues: {'; '.join(validation_errors)}")
                     # Try to recover
                     self._recover_frontend_phase(phase, validation_errors, phase_context)
+                    validation_errors = self._validate_frontend_phase(phase, phase_result)
+                    if validation_errors:
+                        raise WorkflowException(
+                            f"Frontend {phase.value} phase failed validation after recovery: {'; '.join(validation_errors)}"
+                        )
                 
                 # Update context with phase results for next phase
                 phase_context[f"{phase.value}_result"] = phase_result
@@ -4597,13 +5708,7 @@ export class {feature_name.capitalize()}Module {{}}
                         _phase_tracker.end_phase("frontend", phase_name, 0)
                     except Exception:
                         pass
-                # Try recovery or continue with next phase
-                # PROJECT_SETUP and ARCHITECTURE are critical - cannot continue without them
-                if phase in [FrontendPhase.PROJECT_SETUP, FrontendPhase.ARCHITECTURE]:
-                    raise WorkflowException(f"Frontend {phase.value} phase failed: {str(e)}")
-                else:
-                    print(f"[MANAGER] Attempting to continue despite phase failure...")
-                    phase_context[f"{phase.value}_result"] = {"success": False, "error": str(e)}
+                raise WorkflowException(f"Frontend {phase.value} phase failed: {str(e)}")
 
         print("\n[MANAGER] All frontend phases complete. Wrapping up...")
 
@@ -4813,9 +5918,20 @@ export class {feature_name.capitalize()}Module {{}}
         return self._template_manager
     
     def _execute_frontend_phase(self, phase: FrontendPhase, context: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute a single frontend generation phase"""
+        """Execute a single frontend generation phase with TODO list generation first"""
         
         phase_config = FRONTEND_PHASES_CONFIG[phase]
+        
+        # CRITICAL: Generate TODO list BEFORE coding to prevent forgetting files
+        todo_artifact = self._generate_phase_todo("frontend", phase, context)
+        if todo_artifact:
+            # Read TODO and include in context
+            try:
+                todo_content = self.artifact_manager.read_artifact(todo_artifact)
+                context["current_phase_todo"] = todo_content
+                print(f"[MANAGER] Including TODO list in phase context")
+            except Exception as e:
+                print(f"[MANAGER] WARNING: Could not read TODO artifact: {e}")
         
         # Build phase-specific prompt
         system_prompt = self._build_frontend_phase_prompt(phase, context)
@@ -4849,6 +5965,31 @@ export class {feature_name.capitalize()}Module {{}}
         
         # Materialize any files missed by streaming extractor (fallback)
         materialized_files = self._materialize_phase_files(phase, content)
+        materialized_files = self._enforce_todo_completion_or_raise(
+            "frontend",
+            phase,
+            todo_artifact,
+            materialized_files,
+            context,
+        )
+        todo_artifact = None
+        
+        # CRITICAL: Verify TODO completion and regenerate missing files immediately
+        if todo_artifact:
+            missing_files = self._verify_todo_completion(todo_artifact, materialized_files)
+            
+            if missing_files:
+                print(f"[MANAGER] ⚠️ Phase {phase.value} incomplete - {len(missing_files)} TODO files missing")
+                
+                # Immediately regenerate missing files
+                new_files = self._regenerate_missing_todo_files(
+                    "frontend", phase, missing_files, context
+                )
+                
+                # Add newly generated files to the list
+                materialized_files.extend(new_files)
+                
+                print(f"[MANAGER] ✓ Phase {phase.value} now complete with {len(materialized_files)} total files")
         
         return {
             "success": True,
@@ -5075,6 +6216,14 @@ Multipage: {context.get('is_multipage', False)}
         """Build user task message for a specific frontend phase"""
         
         task = f"Execute the {FRONTEND_PHASES_CONFIG[phase]['name']} phase.\n\n"
+        
+        # CRITICAL: Include TODO list from planning phase
+        todo_content = context.get('current_phase_todo', '')
+        if todo_content:
+            task += f"=== REQUIRED TODO LIST - GENERATE ALL OF THESE FILES ===\n"
+            task += f"{todo_content}\n\n"
+            task += "IMPORTANT: You MUST generate ALL files listed in the TODO above!\n"
+            task += "Do not finish the phase until every TODO file path has been emitted as a real file.\n\n"
         
         # Add relevant context for 7 phases
         if phase == FrontendPhase.PROJECT_SETUP:
@@ -10881,40 +12030,62 @@ List any issues found and provide recommendations.
 
         # Build user message
         user_message = self._build_agent_task(agent_name, inputs)
+        document_agents = {'planner', 'requirement_analyst', 'architecture', 'design_research'}
+        max_validation_attempts = 2 if agent_name in document_agents else 1
 
-        # Check if streaming is enabled
-        enable_streaming = self.config.get('system', {}).get('enable_streaming', False)
-        
-        # Call AI model with timeout
-        try:
-            if enable_streaming:
-                # Use streaming for real-time progress display
-                print(f"[MANAGER] Using streaming mode for {agent_name} agent...")
-                full_content = []
-                token_count = 0
-                for chunk in self.ai_interface.call_model_streaming(
-                    system_prompt=system_prompt,
-                    user_message=user_message,
-                    model=agent_config.get('model', 'claude-sonnet-4-20250514'),
-                    provider=agent_config.get('provider', 'anthropic'),
-                    max_tokens=agent_config.get('max_tokens', 8000),
-                    temperature=agent_config.get('temperature', 0.2),
-                    agent_name=agent_name,
-                    timeout=timeout
-                ):
-                    if chunk:
-                        full_content.append(chunk)
-                        token_count += len(chunk) // 4  # Rough estimate
-                        # Print progress every ~1000 characters
-                        if token_count % 250 == 0:
-                            print(f"\r  [STREAMING] Received {len(''.join(full_content))} chars...", end='', flush=True)
-                
-                print()  # New line after streaming completes
-                content = ''.join(full_content)
-                
-                # If streaming returned empty content, fall back to non-streaming
-                if not content.strip():
-                    print(f"[MANAGER] WARNING: Streaming returned empty content. Falling back to non-streaming...")
+        response = {}
+        content = ""
+        for attempt in range(max_validation_attempts):
+            # Check if streaming is enabled
+            enable_streaming = self.config.get('system', {}).get('enable_streaming', False)
+
+            # Call AI model with timeout
+            try:
+                if enable_streaming:
+                    # Use streaming for real-time progress display
+                    print(f"[MANAGER] Using streaming mode for {agent_name} agent...")
+                    full_content = []
+                    token_count = 0
+                    for chunk in self.ai_interface.call_model_streaming(
+                        system_prompt=system_prompt,
+                        user_message=user_message,
+                        model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+                        provider=agent_config.get('provider', 'anthropic'),
+                        max_tokens=agent_config.get('max_tokens', 8000),
+                        temperature=agent_config.get('temperature', 0.2),
+                        agent_name=agent_name,
+                        timeout=timeout
+                    ):
+                        if chunk:
+                            full_content.append(chunk)
+                            token_count += len(chunk) // 4  # Rough estimate
+                            # Print progress every ~1000 characters
+                            if token_count % 250 == 0:
+                                print(f"\r  [STREAMING] Received {len(''.join(full_content))} chars...", end='', flush=True)
+
+                    print()  # New line after streaming completes
+                    content = ''.join(full_content)
+
+                    # If streaming returned empty content, fall back to non-streaming
+                    if not content.strip():
+                        print(f"[MANAGER] WARNING: Streaming returned empty content. Falling back to non-streaming...")
+                        response = self.ai_interface.call_model(
+                            system_prompt=system_prompt,
+                            user_message=user_message,
+                            model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+                            provider=agent_config.get('provider', 'anthropic'),
+                            max_tokens=agent_config.get('max_tokens', 8000),
+                            temperature=agent_config.get('temperature', 0.2),
+                            agent_name=agent_name,
+                            timeout=timeout
+                        )
+                    else:
+                        response = {
+                            'content': content,
+                            'usage': {'input_tokens': len(system_prompt) // 4 + len(user_message) // 4, 'output_tokens': token_count}
+                        }
+                else:
+                    # Use non-streaming mode
                     response = self.ai_interface.call_model(
                         system_prompt=system_prompt,
                         user_message=user_message,
@@ -10925,43 +12096,190 @@ List any issues found and provide recommendations.
                         agent_name=agent_name,
                         timeout=timeout
                     )
-                else:
-                    response = {
-                        'content': content,
-                        'usage': {'input_tokens': len(system_prompt) // 4 + len(user_message) // 4, 'output_tokens': token_count}
-                    }
-            else:
-                # Use non-streaming mode
-                response = self.ai_interface.call_model(
-                    system_prompt=system_prompt,
-                    user_message=user_message,
-                    model=agent_config.get('model', 'claude-sonnet-4-20250514'),
-                    provider=agent_config.get('provider', 'anthropic'),
-                    max_tokens=agent_config.get('max_tokens', 8000),
-                    temperature=agent_config.get('temperature', 0.2),
-                    agent_name=agent_name,
-                    timeout=timeout
-                )
-        except TimeoutError as e:
-            raise WorkflowException(f"Agent {agent_name} timed out after {timeout}s: {str(e)}")
+            except TimeoutError as e:
+                raise WorkflowException(f"Agent {agent_name} timed out after {timeout}s: {str(e)}")
 
-        print(f"[MANAGER] {agent_name} agent completed. Tokens: {response.get('usage', {})}")
-        
-        # Strip <think>...</think> reasoning blocks from the response content
-        content = response.get('content', '')
-        import re as _re_invoke
-        content = _re_invoke.sub(r'<think>[\s\S]*?</think>\s*', '', content)
-        response['content'] = content
-        
-        # Debug: Log response content length and preview
-        print(f"[MANAGER] Response content length: {len(content)} characters")
-        if content:
-            print(f"[MANAGER] Response preview (first 500 chars): {content[:500]}")
+            print(f"[MANAGER] {agent_name} agent completed. Tokens: {response.get('usage', {})}")
+
+            # Strip <think>...</think> reasoning blocks from the response content
+            content = response.get('content', '')
+            import re as _re_invoke
+            content = _re_invoke.sub(r'<think>[\s\S]*?</think>\s*', '', content)
+            content = self._normalize_document_artifact(agent_name, content)
+            response['content'] = content
+
+            # Debug: Log response content length and preview
+            print(f"[MANAGER] Response content length: {len(content)} characters")
+            if content:
+                print(f"[MANAGER] Response preview (first 500 chars): {content[:500]}")
+
+            if agent_name in document_agents:
+                validation_errors = self._validate_document_artifact(agent_name, content)
+                if validation_errors:
+                    print(f"[MANAGER] WARNING: {agent_name} produced an invalid document:")
+                    for error in validation_errors:
+                        print(f"[MANAGER]   - {error}")
+                    if attempt < max_validation_attempts - 1:
+                        user_message = self._build_document_retry_task(agent_name, inputs, validation_errors)
+                        continue
+                    joined_errors = "; ".join(validation_errors)
+                    raise WorkflowException(f"{agent_name} generated an incomplete artifact: {joined_errors}")
+            break
 
         # Automatically save response as artifact based on agent name
         self._save_agent_artifact(agent_name, content)
 
         return response
+
+    def _normalize_document_artifact(self, agent_name: str, content: str) -> str:
+        """Normalize markdown-style planning artifacts before saving/validating."""
+        if agent_name not in {'planner', 'requirement_analyst', 'architecture', 'design_research'}:
+            return content
+
+        cleaned = content.strip()
+        fenced_match = re.match(
+            r'^```(?:markdown)?\s*(?:<!--\s*File:\s*[^\n>]+\s*-->\s*)?([\s\S]*?)\n```$',
+            cleaned,
+            re.IGNORECASE
+        )
+        if fenced_match:
+            cleaned = fenced_match.group(1).strip()
+
+        lines = cleaned.splitlines()
+        if lines and lines[0].lower().startswith("write to:"):
+            lines = lines[1:]
+            while lines and not lines[0].strip():
+                lines.pop(0)
+            cleaned = "\n".join(lines).strip()
+
+        return cleaned
+
+    def _validate_document_artifact(self, agent_name: str, content: str) -> List[str]:
+        """Return a list of validation errors for non-code planning artifacts."""
+        errors: List[str] = []
+        stripped = content.strip()
+        lowered = stripped.lower()
+
+        if len(stripped) < 300:
+            errors.append("document is too short to be useful")
+
+        if "â" in stripped or "ð" in stripped or "ï¸" in stripped:
+            errors.append("document contains mojibake or encoding corruption")
+
+        if stripped.count("```") % 2 != 0:
+            errors.append("document has an unclosed code fence")
+
+        placeholder_patterns = [
+            r'\[copy the phase instructions from above\]',
+            r'\[(?:name|brief description|list [^\]]+|what the system must do|decision|palette|font)\]',
+            r'\bsame as above\b',
+            r'\bTBD\b',
+        ]
+        for pattern in placeholder_patterns:
+            if re.search(pattern, stripped, re.IGNORECASE):
+                errors.append(f"document contains placeholder content matching `{pattern}`")
+                break
+
+        last_line = ""
+        for line in reversed(stripped.splitlines()):
+            if line.strip():
+                last_line = line.strip()
+                break
+
+        if last_line.endswith("|") or last_line.endswith(":") or last_line.lower().endswith("dependencies dependencies"):
+            errors.append("document ends abruptly or with an incomplete table/heading")
+
+        required_sections = {
+            'requirement_analyst': [
+                "executive summary",
+                "product scope",
+                "user types and roles",
+                "functional requirements",
+                "non-functional requirements",
+                "acceptance summary",
+            ],
+            'planner': [
+                "project summary",
+                "technical strategy",
+                "delivery principles",
+                "phase plan",
+                "launch readiness checklist",
+            ],
+            'architecture': [
+                "executive summary",
+                "architecture decisions",
+                "system topology",
+                "bounded contexts and core modules",
+                "frontend architecture",
+                "backend architecture",
+                "data architecture",
+                "api and realtime contracts",
+                "security architecture",
+                "reliability, observability, and operations",
+                "scalability and performance",
+                "implementation notes for coding agents",
+            ],
+            'design_research': [
+                "product interface intent",
+                "aesthetic direction",
+                "color system",
+                "typography",
+                "layout and navigation patterns",
+                "component direction",
+                "accessibility and internationalization",
+                "frontend implementation notes",
+            ],
+        }
+
+        for section in required_sections.get(agent_name, []):
+            if section not in lowered:
+                errors.append(f"missing required section: {section}")
+
+        if agent_name == 'planner':
+            phase_count = len(re.findall(r'^###\s+Phase\s+\d+', stripped, re.MULTILINE))
+            if phase_count < 4:
+                errors.append("planner output has too few implementation phases")
+
+        if agent_name == 'architecture':
+            if len(stripped) < 2500:
+                errors.append("architecture output is too short for an implementation-grade system spec")
+
+            mermaid_diagrams = lowered.count("```mermaid")
+            if mermaid_diagrams < 3:
+                errors.append("architecture output must include at least 3 mermaid diagrams")
+
+            architecture_markers = [
+                "deployment topology",
+                "request flow",
+                "event flow",
+                "tenant isolation model",
+                "core entities and relationships",
+            ]
+            for marker in architecture_markers:
+                if marker not in lowered:
+                    errors.append(f"architecture output is missing required detail: {marker}")
+
+        if agent_name == 'design_research':
+            bad_font_line = re.search(
+                r'(?im)^(?:[-*]\s*)?(?:preferred|primary|heading|body|font|typeface|typography).*?\b(?:inter|roboto|arial|system-ui)\b',
+                stripped
+            )
+            if bad_font_line:
+                errors.append("design research recommends a generic default font stack")
+
+        return errors
+
+    def _build_document_retry_task(self, agent_name: str, inputs: Dict[str, Any], validation_errors: List[str]) -> str:
+        """Build a retry task for invalid planning/design artifacts."""
+        task = self._build_agent_task(agent_name, inputs)
+        task += "\n\nThe previous draft failed validation for these reasons:\n"
+        for error in validation_errors:
+            task += f"- {error}\n"
+        task += (
+            "\nRegenerate the entire markdown document from scratch. "
+            "Do not use placeholders, do not stop early, and make sure the final section ends cleanly."
+        )
+        return task
     
     def cancel(self):
         """
@@ -12574,8 +13892,32 @@ List any issues found and provide recommendations.
                 except Exception:
                     pass
                 
-                files_generated = sum(1 for mf in files_to_generate 
-                                     if not mf['path'].endswith('/') and (self.project_root / mf['path']).exists())
+                # Check which files were generated and validate completeness
+                files_generated = 0
+                incomplete_files = []
+                
+                for mf in files_to_generate:
+                    if mf['path'].endswith('/'):
+                        continue
+                    file_path = self.project_root / mf['path']
+                    if file_path.exists():
+                        content = file_path.read_text(encoding='utf-8')
+                        if self._is_file_complete(content, mf['path']):
+                            files_generated += 1
+                        else:
+                            incomplete_files.append(mf)
+                            print(f"[FRONTEND-REGEN] ⚠ File incomplete (will retry): {mf['path']} ({len(content)} chars)")
+                
+                # Retry incomplete files individually with stronger prompts
+                if incomplete_files:
+                    print(f"[FRONTEND-REGEN] Retrying {len(incomplete_files)} incomplete files individually...")
+                    for mf in incomplete_files:
+                        try:
+                            self._retry_single_file(mf, tech_stack, existing_files_context,
+                                                   architecture, design, project_description)
+                            files_generated += 1
+                        except Exception as e:
+                            print(f"[FRONTEND-REGEN] Retry failed for {mf['path']}: {e}")
                 
                 print(f"[FRONTEND-REGEN] Phase {phase_name}: {files_generated}/{len(files_to_generate)} files generated")
                 
@@ -12832,9 +14174,141 @@ export default Dashboard;
         task += f"  CSS: {tech_stack.get('css_framework', 'tailwind')}\n"
         task += f"  TypeScript: {tech_stack.get('use_typescript', True)}\n"
         
-        task += "\n\nGENERATE ALL MISSING FILES NOW. Output ONLY code blocks with // File: markers."
+        task += "\n\n🚨 CRITICAL INSTRUCTIONS FOR COMPLETE FILE GENERATION:\n"
+        task += "1. EACH file MUST be COMPLETE with full implementation - NO stubs or placeholders\n"
+        task += "2. EACH file MUST include: imports, component function WITH body, return statement WITH JSX, and export\n"
+        task += "3. React components MUST have: (a) import statements, (b) const Component: React.FC = () => { ... }, (c) return (<div>...</div>), (d) closing brace, (e) export default\n"
+        task += "4. DO NOT stop at function signature - generate the COMPLETE component with all JSX content\n"
+        task += "5. If you run out of tokens, prioritize generating FEWER files but make them COMPLETE\n"
+        task += "6. Output ONLY code blocks with // File: markers. START IMMEDIATELY.\n"
         
         return task
+
+    def _is_file_complete(self, content: str, file_path: str) -> bool:
+        """
+        Check if a generated file is complete and valid.
+        
+        Returns False if the file appears to be truncated or incomplete.
+        """
+        import re
+        
+        content = content.strip()
+        
+        # Empty files are incomplete
+        if not content:
+            return False
+        
+        # Very short files are likely incomplete (< 300 chars for a component)
+        if len(content) < 300:
+            return False
+        
+        # Check for TypeScript/React files
+        if file_path.endswith(('.tsx', '.ts', '.jsx', '.js')):
+            # Must have opening and closing braces balanced
+            open_braces = content.count('{')
+            close_braces = content.count('}')
+            if open_braces > close_braces:
+                return False
+            
+            # Must have a return statement for React components
+            if 'return' not in content.lower():
+                return False
+            
+            # Must have export statement
+            if not re.search(r'export\s+(?:default\s+)?', content):
+                return False
+            
+            # Check for incomplete function (ends with just opening brace pattern)
+            lines = content.split('\n')
+            last_non_empty = None
+            for line in reversed(lines):
+                stripped = line.strip()
+                if stripped:
+                    last_non_empty = stripped
+                    break
+            
+            # If file ends with just "{" or "=> {" it's incomplete
+            if last_non_empty and last_non_empty in ['{', '=> {', '=>{', ') {', '){']:
+                return False
+            
+            # If file ends with function signature pattern but no body
+            if last_non_empty and re.search(r'const\s+\w+.*:\s*React\.FC.*=>\s*\{?\s*$', last_non_empty):
+                return False
+        
+        return True
+
+    def _retry_single_file(self, mf: Dict[str, Any], tech_stack: Dict[str, Any],
+                           existing_context: str, architecture: str, design: str,
+                           project_description: str):
+        """
+        Retry generating a single incomplete file with stronger prompt.
+        """
+        path = mf['path']
+        print(f"[FRONTEND-REGEN] Retrying: {path}")
+        
+        # Build a focused prompt for just this file
+        system_prompt = f"""You are a frontend code generator. Generate ONE complete React component file.
+
+CRITICAL RULES:
+1. The file MUST be COMPLETE with full implementation
+2. Include: imports, component function WITH body, return statement WITH JSX, closing braces, and export
+3. DO NOT stop at the function signature - generate ALL the JSX content
+4. The component MUST have a return statement with actual JSX elements
+5. End with: export default ComponentName;
+
+OUTPUT FORMAT:
+```typescript
+// File: {path}
+import React from 'react';
+
+const ComponentName: React.FC = () => {{
+  return (
+    <div>
+      <!-- Actual content here -->
+    </div>
+  );
+}};
+
+export default ComponentName;
+```
+
+Generate the COMPLETE file now."""
+
+        user_message = f"Generate the COMPLETE component for: {path}\n\n"
+        user_message += f"Project: {project_description[:200] if project_description else 'React application'}\n\n"
+        user_message += f"Tech Stack: React, {tech_stack.get('css_framework', 'tailwind')}, TypeScript\n\n"
+        
+        if mf.get('class_name'):
+            user_message += f"Component name: {mf['class_name']}\n"
+        
+        user_message += "\nGenerate the COMPLETE implementation with full JSX content. DO NOT generate a stub."
+        
+        # Get agent config
+        agent_config = self.config['agents'].get('frontend_coding', {})
+        
+        # Stream and extract the single file
+        content = self._stream_phase_with_extraction(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            model=agent_config.get('model', 'claude-sonnet-4-20250514'),
+            provider=agent_config.get('provider', 'anthropic'),
+            max_tokens=4000,  # Lower max_tokens for single file
+            temperature=0.1,  # Lower temperature for more focused output
+            agent_name=f"frontend_regen_retry",
+            is_frontend=True,
+            phase_name=f"frontend_regen_retry_{path.replace('/', '_')}"
+        )
+        
+        # Verify the file was written and is complete
+        file_path = self.project_root / path
+        if file_path.exists():
+            new_content = file_path.read_text(encoding='utf-8')
+            if self._is_file_complete(new_content, path):
+                print(f"[FRONTEND-REGEN] ✓ Retry successful: {path} ({len(new_content)} chars)")
+            else:
+                print(f"[FRONTEND-REGEN] ⚠ Retry still incomplete: {path} ({len(new_content)} chars)")
+        else:
+            print(f"[FRONTEND-REGEN] ✗ Retry failed - file not created: {path}")
 
     def _fallback_generate_backend_files(self, missing_files: List[Dict[str, Any]]):
         """

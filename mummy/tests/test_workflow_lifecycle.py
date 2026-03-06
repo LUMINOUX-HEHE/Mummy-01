@@ -28,12 +28,44 @@ def mock_lifecycle_ai():
     # Define response content for different agents
     requirement_content = """```markdown
 <!-- File: planning/REQUIREMENTS.md -->
-# Technical Requirements Document
-## 1. Core Objectives
-Build a Todo App.
-## 2. Functional Requirements
-- Add task
-- Delete task
+# Product Requirements Document
+
+## 1. Executive Summary
+- Build a collaborative todo app for individuals and small teams.
+
+## 2. Product Scope
+- In scope: task creation, editing, deletion, filtering, and reminders.
+- Out of scope: billing and external integrations.
+- Key assumptions: web-first delivery.
+
+## 3. User Types and Roles
+- Member: creates and manages tasks.
+- Admin: manages shared workspace settings.
+
+## 4. Functional Requirements
+- Create, edit, complete, and delete tasks.
+- Organize tasks by status and priority.
+- Add reminders and due dates.
+- Acceptance criteria:
+  - Users can create a task in under 30 seconds.
+  - Users can update task status from the list view.
+
+## 5. Data and Domain Requirements
+- Entities: User, Task, Reminder.
+- Relationships: users own tasks; tasks can have one reminder.
+
+## 6. API and Integration Requirements
+- CRUD endpoints for tasks and reminders.
+
+## 7. Non-Functional Requirements
+- Responsive UI for desktop and mobile.
+- Authentication for protected workspace access.
+
+## 8. Delivery Risks and Constraints
+- Keep implementation lightweight for MVP.
+
+## 9. Acceptance Summary
+- Core CRUD flows work end to end.
 ```"""
 
     competitive_content = """```markdown
@@ -47,16 +79,93 @@ Build a Todo App.
 - Drag and drop
 ```"""
 
-    planner_content = """
-# Project Plan
-1. Architecture
-2. Coding
-```markdown
+    planner_content = """```markdown
 <!-- File: planning/PROJECT_PLAN.md -->
-# Plan
-1. Do it.
-```
-"""
+# Project Plan
+
+## 1. Project Summary
+- Deliver a lightweight multi-user todo application.
+
+## 2. Technical Strategy
+- Frontend: React.
+- Backend: FastAPI.
+- Data: SQLite for development.
+
+## 3. Delivery Principles
+- Build shared contracts first.
+- Keep auth and data ownership explicit.
+
+## 4. Phase Plan
+### Phase 1: Foundation
+**Objective**
+- Set up the project structure and tooling.
+
+**Scope**
+- Repo structure, config, dependencies, linting.
+
+**Deliverables**
+- App skeleton, config files, environment examples.
+
+**Dependencies**
+- None.
+
+**Exit Criteria**
+- Project installs and runs locally.
+
+### Phase 2: Core Backend
+**Objective**
+- Implement task APIs and persistence.
+
+**Scope**
+- Models, database setup, CRUD endpoints.
+
+**Deliverables**
+- Backend modules, migrations, API routes.
+
+**Dependencies**
+- Phase 1.
+
+**Exit Criteria**
+- Task CRUD works through API tests.
+
+### Phase 3: Core Frontend
+**Objective**
+- Build task list and task editor flows.
+
+**Scope**
+- Routing, list views, forms, API integration.
+
+**Deliverables**
+- Main screens and API client wiring.
+
+**Dependencies**
+- Phase 2.
+
+**Exit Criteria**
+- Users can manage tasks from the UI.
+
+### Phase 4: Hardening
+**Objective**
+- Validate, test, and prepare for release.
+
+**Scope**
+- Testing, error states, accessibility, docs.
+
+**Deliverables**
+- Test coverage and release notes.
+
+**Dependencies**
+- Phases 1 through 3.
+
+**Exit Criteria**
+- Critical flows pass validation.
+
+## 5. Critical Path
+- API contract and task persistence must land before UI integration.
+
+## 6. Launch Readiness Checklist
+- Tests, docs, and deployment configuration are complete.
+```"""
 
     def mock_call_model(**kwargs):
         agent = kwargs.get('agent_name')

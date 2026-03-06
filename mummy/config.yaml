@@ -47,9 +47,9 @@ system:
   # Skip competitive research phase entirely (faster for simple projects)
   skip_competitive_research: true
   
-  # Skip design research phase (saves 3-5 min for simple frontend projects)
-  # Uses default design system instead of AI-generated one
-  skip_design_research: true
+  # Keep AI design research enabled by default so generated design artifacts
+  # are project-specific instead of falling back to the generic default file.
+  skip_design_research: false
   
   # Maximum parallel LLM calls during batch error fixing
   # Higher = faster but may hit rate limits. Recommended: 2-4
@@ -193,6 +193,12 @@ agents:
     max_tokens: 16000
     temperature: 0.1
   
+  backend_database:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+  
   backend_models:
     provider: "nvidia"
     model: "minimaxai/minimax-m2.5"
@@ -218,6 +224,12 @@ agents:
     temperature: 0.1
 
   backend_middleware:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.5"
+    max_tokens: 16000
+    temperature: 0.1
+  
+  backend_security:
     provider: "nvidia"
     model: "minimaxai/minimax-m2.5"
     max_tokens: 16000

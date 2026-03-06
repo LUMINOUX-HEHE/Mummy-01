@@ -33,6 +33,27 @@ from .core.types import (
 from .core.cache import get_cache, CacheEntry
 from .core.logging import get_logger, LogCategory
 
+# Optimized workflow orchestrator (replaces deprecated WorkflowManager)
+from .core.workflow_orchestrator import (
+    WorkflowOrchestrator,
+    WorkflowConfig,
+    PhaseExecutor,
+    PhaseConfig,
+    PhaseContext,
+    PhasePriority,
+    ExecutionMode,
+    get_orchestrator,
+    reset_orchestrator,
+)
+
+# Optimized skills caching
+from .core.skills_cache import (
+    LRUCache,
+    SkillsCache,
+    get_skills_cache,
+    reset_skills_cache,
+)
+
 # ============================================================================
 # V1 imports for backward compatibility (with deprecation warnings)
 # ============================================================================
@@ -44,7 +65,8 @@ def __getattr__(name: str):
     This allows backward compatibility while alerting users to migrate to V2.
     """
     v1_mapping = {
-        "WorkflowManager": (".workflow_manager", "WorkflowManager"),
+        # Redirect WorkflowManager to new orchestrator with deprecation warning
+        "WorkflowManager": (".core.workflow_orchestrator", "WorkflowOrchestrator"),
         "ArtifactManager": (".artifact_manager", "ArtifactManager"),
         "AIInterface": (".ai_interface", "AIInterface"),
         "get_ai_interface": (".ai_interface", "get_ai_interface"),
@@ -95,6 +117,21 @@ __all__ = [
     "CacheEntry",
     "get_logger",
     "LogCategory",
+    # Optimized Workflow Orchestrator (NEW - replaces WorkflowManager)
+    "WorkflowOrchestrator",
+    "WorkflowConfig",
+    "PhaseExecutor",
+    "PhaseConfig",
+    "PhaseContext",
+    "PhasePriority",
+    "ExecutionMode",
+    "get_orchestrator",
+    "reset_orchestrator",
+    # Optimized Skills Caching (NEW)
+    "LRUCache",
+    "SkillsCache",
+    "get_skills_cache",
+    "reset_skills_cache",
     # V1 (deprecated but maintained for backward compatibility)
     "WorkflowManager",
     "ArtifactManager",

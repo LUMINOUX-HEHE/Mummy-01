@@ -83,8 +83,8 @@ class StreamingFileExtractor:
 
     @staticmethod
     def _strip_think_blocks(text: str) -> str:
-        """Remove <think>...</think> reasoning blocks that some models emit."""
-        return re.sub(r'<think>[\s\S]*?</think>\s*', '', text)
+        """Remove  latency...  reasoning blocks that some models emit."""
+        return re.sub(r' latency[\s\S]*?  \s*', '', text)
 
     def feed(self, chunk: str):
         """
@@ -97,8 +97,8 @@ class StreamingFileExtractor:
         self._buffer += chunk
         self.chunks_received += 1
         
-        # Strip <think> blocks once we have the closing tag
-        if '</think>' in self._buffer:
+        # Strip  blocks once we have the closing tag
+        if ' ' in self._buffer:
             self._buffer = self._strip_think_blocks(self._buffer)
         self.total_chars += len(chunk)
         
@@ -163,6 +163,35 @@ class StreamingFileExtractor:
                             path = f"{self.frontend_subdir}/{path}"
                         else:
                             path = f"{self.frontend_subdir}/{path}"
+                
+                # FIX: Prevent backend files from being placed inside frontend folder
+                # This prevents the bug where backend code ends up in frontend/backend/
+                normalized_path = path.replace('\\', '/')
+                frontend_prefix = self.frontend_subdir + '/'
+                if normalized_path.startswith(frontend_prefix):
+                    # Check if this looks like backend code inside frontend
+                    path_after_frontend = normalized_path[len(frontend_prefix):]
+                    # Common backend indicators
+                    backend_indicators = ['backend/', 'nestjs/', 'express/', 'modules/auth', 
+                                          'modules/users', 'modules/*/controllers', 'modules/*/services',
+                                          'database/', 'migrations/', '.entity.ts', '.service.ts', 
+                                          '.controller.ts', '.module.ts', 'dto/', 'guards/', 'strategies/']
+                    is_backend_code = any(indicator in path_after_frontend.lower() for indicator in backend_indicators)
+                    if is_backend_code:
+                        # Redirect to proper backend location instead
+                        path = f"backend/{path_after_frontend}"
+                        print(f"[FIXER] Redirected backend file from frontend/{path_after_frontend} to {path}")
+                
+                # FIX 2: Also prevent frontend files from being placed in root src/ 
+                # when there's a frontend/ folder (fullstack project)
+                normalized_path = path.replace('\\', '/')
+                if normalized_path.startswith('src/') or normalized_path.startswith('src\\'):
+                    # Check if frontend folder exists - if so, redirect to frontend/src/
+                    frontend_folder = self.project_root / self.frontend_subdir
+                    if frontend_folder.exists():
+                        # This is a fullstack project - redirect to frontend/src/
+                        path = f"{self.frontend_subdir}/{normalized_path}"
+                        print(f"[FIXER] Redirected frontend file from src/ to {path}")
                 
                 display_path = path.replace('\\', '/')
                 
@@ -403,17 +432,28 @@ class StreamingFileExtractor:
             except Exception:
                 pass
         
-        # Write to disk
+        # Write to disk - with VERIFICATION that file actually exists after writing
+        write_error = None
         try:
             full_path = self.project_root / rel_path
             full_path.parent.mkdir(parents=True, exist_ok=True)
             full_path.write_text(content, encoding='utf-8')
+            
+            # VERIFICATION: Confirm file was actually written to disk
+            if not full_path.exists():
+                write_error = f"File write reported success but file does not exist at {full_path}"
+                print(f"  ├─ ⚠ VERIFICATION FAILED: {display_path} - {write_error}")
         except Exception as e:
+            write_error = str(e)
+            print(f"  ├─ ⚠ Failed to write {display_path}: {write_error}")
+        
+        if write_error:
             if self.tracker:
                 try:
-                    self.tracker.file_error(display_path, str(e))
+                    self.tracker.file_error(display_path, write_error)
                 except Exception:
                     pass
+            # DO NOT add to materialized_files if write failed - this is the key fix!
             return
         
         # Signal tracker: file completed
@@ -423,7 +463,7 @@ class StreamingFileExtractor:
             except Exception:
                 pass
         
-        # Track the file
+        # Track the file - ONLY if write was successful
         self.materialized_files.append(display_path)
         self._written_paths.add(rel_path)
 
