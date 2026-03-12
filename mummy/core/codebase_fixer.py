@@ -348,6 +348,118 @@ class FastFixer:
             except Exception as e:
                 print(f"[FAST-FIXER] Failed to write {key}: {e}")
         self._file_cache_dirty.clear()
+
+    def _resolve_error_file_path(self, error_file: Optional[str]) -> Optional[Path]:
+        """Resolve an error file path to an existing project file."""
+        if not error_file:
+            return None
+
+        normalized = error_file.replace('\\', '/').lstrip('/')
+        direct = self.project_root / normalized
+        if direct.exists() and direct.is_file():
+            return direct
+
+        for prefix in ('frontend/', 'frontend/src/', 'src/'):
+            candidate = self.project_root / prefix / normalized.lstrip('src/')
+            if candidate.exists() and candidate.is_file():
+                return candidate
+
+        return None
+
+    def _find_existing_module_file(self, candidate: Path) -> Optional[Path]:
+        """Resolve a module path to a concrete file, including barrel index files."""
+        if candidate.exists():
+            if candidate.is_file():
+                return candidate
+            if candidate.is_dir():
+                for index_name in ('index.ts', 'index.tsx', 'index.js', 'index.jsx'):
+                    index_file = candidate / index_name
+                    if index_file.exists() and index_file.is_file():
+                        return index_file
+                return None
+
+        if candidate.suffix:
+            return candidate if candidate.exists() and candidate.is_file() else None
+
+        for ext in ('.ts', '.tsx', '.js', '.jsx'):
+            with_ext = candidate.with_suffix(ext)
+            if with_ext.exists() and with_ext.is_file():
+                return with_ext
+
+        return None
+
+    def _resolve_existing_module_file(self, module_path: str, error_file: Optional[str] = None) -> Optional[Path]:
+        """Resolve an import/export module path to an existing file in the project."""
+        normalized = module_path.replace('\\', '/').strip()
+        candidates: List[Path] = []
+
+        if normalized.startswith('@/'):
+            rel = normalized[2:]
+            candidates.extend([
+                self.project_root / 'frontend' / 'src' / rel,
+                self.project_root / 'src' / rel,
+            ])
+        elif normalized.startswith(('./', '../')):
+            importer = self._resolve_error_file_path(error_file)
+            if importer:
+                candidates.append((importer.parent / normalized).resolve())
+        else:
+            rel = normalized.lstrip('./')
+            candidates.extend([
+                self.project_root / 'frontend' / 'src' / rel,
+                self.project_root / 'src' / rel,
+                self.project_root / rel,
+            ])
+
+        for candidate in candidates:
+            resolved = self._find_existing_module_file(candidate)
+            if resolved:
+                return resolved
+
+        return None
+
+    def _find_named_export_source(self, source_dir: Path, member_name: str) -> Optional[Tuple[Path, bool]]:
+        """
+        Find the source file for a barrel export member.
+
+        Returns:
+            Tuple of (file_path, is_default_export_source)
+        """
+        candidates = [
+            source_dir / f'{member_name}.ts',
+            source_dir / f'{member_name}.tsx',
+            source_dir / f'{member_name}.js',
+            source_dir / f'{member_name}.jsx',
+            source_dir / member_name / 'index.ts',
+            source_dir / member_name / 'index.tsx',
+            source_dir / member_name / 'index.js',
+            source_dir / member_name / 'index.jsx',
+        ]
+
+        for candidate in candidates:
+            if not candidate.exists() or not candidate.is_file():
+                continue
+
+            try:
+                content = candidate.read_text(encoding='utf-8')
+            except Exception:
+                continue
+
+            has_named_export = bool(re.search(
+                rf'export\s+(?:const|function|class|interface|type)\s+{re.escape(member_name)}\b',
+                content,
+            )) or bool(re.search(
+                rf'export\s*\{{[^}}]*\b{re.escape(member_name)}\b[^}}]*\}}',
+                content,
+            ))
+            has_default_export = 'export default' in content
+
+            if has_named_export:
+                return candidate, False
+            if has_default_export:
+                return candidate, True
+
+        return None
     
     # === NEW FIX HANDLERS ===
     
@@ -673,22 +785,28 @@ class FastFixer:
         """TS2305: Module has no exported member - add export to source file"""
         module_path = match.group(1)
         member_name = match.group(2)
-        
-        # Find the source file
-        source_file = None
-        for base in ['frontend/src/', 'src/', '']:
-            test_path = self.project_root / base / module_path.replace('@/', '').lstrip('./')
-            for ext in ['.ts', '.tsx', '.js', '.jsx', '']:
-                p = test_path.with_suffix(ext) if ext else test_path
-                if p.exists():
-                    source_file = p
-                    break
-            if source_file:
-                break
-        
+
+        source_file = self._resolve_existing_module_file(module_path, error_file)
+
         if source_file and source_file.exists():
             content = source_file.read_text(encoding='utf-8')
-            
+
+            if source_file.stem == 'index':
+                export_source = self._find_named_export_source(source_file.parent, member_name)
+                if export_source:
+                    member_file, is_default_export = export_source
+                    relative_stem = member_file.relative_to(source_file.parent).with_suffix('').as_posix()
+                    export_stmt = (
+                        f"export {{ default as {member_name} }} from './{relative_stem}'"
+                        if is_default_export
+                        else f"export {{ {member_name} }} from './{relative_stem}'"
+                    )
+                    if export_stmt not in content:
+                        updated = content.rstrip() + '\n' + export_stmt + '\n'
+                        source_file.write_text(updated, encoding='utf-8')
+                        self.files_modified.append(str(source_file.relative_to(self.project_root)))
+                        return f"Added barrel export for {member_name} in {source_file.name}"
+
             # Check if member exists but isn't exported
             # Pattern: const X = ... or function X( or class X or interface X
             for pattern in [
@@ -1298,6 +1416,7 @@ class CodebaseFixer:
         self.max_tool_rounds = max_tool_rounds
         self.max_files_read = max_files_read
         self.max_files_modified = max_files_modified
+        self._exclude_test_files = self.config.get('system', {}).get('exclude_test_files_from_fixing', True)
 
         # Tracking
         self.fix_attempts: List[FixAttempt] = []
@@ -1305,12 +1424,21 @@ class CodebaseFixer:
         self._files_read_count = 0
         self._files_modified_count = 0
         self._task_completed = False
+        self._last_text_tool_signature: Optional[str] = None
+        self._repeated_text_tool_calls = 0
 
         # Security: directories that should never be touched
         self._forbidden_dirs = {
             'node_modules', '.git', '.mummy', '.mummy_cache',
             '__pycache__', '.venv', 'venv', 'dist', 'build'
         }
+
+    @staticmethod
+    def _is_test_file_path(path: str) -> bool:
+        """Whether a file path points to tests that should not block app build fixing."""
+        normalized = str(path or "").replace("\\", "/").lower()
+        markers = ("/__tests__/", "/tests/", ".test.", ".spec.")
+        return any(marker in normalized for marker in markers) or normalized.startswith("__tests__/") or normalized.startswith("tests/")
 
     # ─── Main Entry Point ─────────────────────────────────────────────────
 
@@ -1499,6 +1627,24 @@ class CodebaseFixer:
         """
         import concurrent.futures
         import threading
+
+        if self._exclude_test_files:
+            errors = [
+                err for err in errors
+                if not self._is_test_file_path(err.get('file', ''))
+            ]
+            if not errors:
+                return {
+                    'fixed': 0,
+                    'failed': 0,
+                    'skipped': 0,
+                    'files_modified': [],
+                    'files_created': [],
+                    'npm_packages_added': [],
+                    'fast_fixed': [],
+                    'llm_fixed': [],
+                    'remaining_errors': [],
+                }
         
         start_time = time.time()
         
@@ -1599,7 +1745,8 @@ class CodebaseFixer:
                     errors_by_file[err_file] = []
                 errors_by_file[err_file].append(err)
             
-            print(f"[BATCH-FIXER] Grouped into {len(errors_by_file)} file(s), running up to {max_parallel_llm} in parallel")
+            effective_parallel_llm = self._get_effective_parallel_llm(max_parallel_llm)
+            print(f"[BATCH-FIXER] Grouped into {len(errors_by_file)} file(s), running up to {effective_parallel_llm} in parallel")
             
             def fix_file_errors(file_path: str, file_errors: List) -> Dict:
                 """Fix all errors in a single file"""
@@ -1631,7 +1778,7 @@ class CodebaseFixer:
                     return {'success': False, 'count': len(file_errors), 'error': str(e)}
             
             # Run LLM fixes in parallel (limited concurrency to avoid rate limits)
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max_parallel_llm) as executor:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=effective_parallel_llm) as executor:
                 future_to_file = {
                     executor.submit(fix_file_errors, fp, errs): fp
                     for fp, errs in errors_by_file.items()
@@ -1687,11 +1834,14 @@ class CodebaseFixer:
         """Pre-cache commonly accessed files to speed up subsequent operations."""
         common_paths = [
             'frontend/src/App.tsx',
+            'frontend/src/router/AppRouter.tsx',
             'frontend/src/main.tsx',
             'frontend/src/index.tsx',
             'frontend/package.json',
             'frontend/tsconfig.json',
             'frontend/src/components/ui/index.ts',
+            'frontend/src/components/layout/index.ts',
+            'frontend/src/pages/index.ts',
             'backend/src/main.ts',
             'backend/src/app.module.ts',
             'backend/package.json',
@@ -1858,6 +2008,8 @@ class CodebaseFixer:
             
             for match in re.finditer(pattern, output):
                 file_path = match.group(1)
+                if self._exclude_test_files and self._is_test_file_path(file_path):
+                    continue
                 line = int(match.group(2))
                 col = int(match.group(3))
                 error_code = match.group(4)
@@ -1943,12 +2095,14 @@ class CodebaseFixer:
             # Process response blocks
             tool_results = []
             assistant_content = []
+            text_fragments = []
 
             for block in response.content:
                 if block.type == "text":
                     if block.text.strip():
                         print(f"[CODEBASE-FIXER] Agent: {block.text[:300]}")
                     assistant_content.append(block)
+                    text_fragments.append(block.text)
                 elif block.type == "tool_use":
                     assistant_content.append(block)
                     # Execute the tool
@@ -1964,6 +2118,16 @@ class CodebaseFixer:
                         "tool_use_id": block.id,
                         "content": result_text,
                     })
+
+            if not tool_results and text_fragments:
+                parsed_results = self._execute_text_tool_calls("\n".join(text_fragments))
+                if parsed_results:
+                    tool_results = [
+                        {
+                            "type": "text",
+                            "text": "Text tool execution results:\n" + "\n".join(parsed_results),
+                        }
+                    ]
 
             # If no tool calls or agent signaled completion, we're done
             if not tool_results:
@@ -2073,6 +2237,18 @@ class CodebaseFixer:
             # Print any text content
             if message.content:
                 print(f"[CODEBASE-FIXER] Agent: {message.content[:300]}")
+
+            if message.content and not message.tool_calls:
+                text_tool_results = self._execute_text_tool_calls(message.content)
+                if text_tool_results:
+                    messages.append(message)
+                    messages.append({
+                        "role": "user",
+                        "content": "Text tool execution results:\n" + "\n".join(text_tool_results),
+                    })
+                    if self._task_completed:
+                        break
+                    continue
 
             # No tool calls — check if we should continue or stop
             if not message.tool_calls:
@@ -2217,6 +2393,10 @@ Start each response with OPERATION blocks. Read files FIRST, then make edits.
         # Remove think blocks
         content = re.sub(r'<think>[\s\S]*?</think>\s*', '', content)
 
+        text_tool_results = self._execute_text_tool_calls(content)
+        if text_tool_results:
+            return
+
         # Parse READ_FILE operations
         for match in re.finditer(
             r'OPERATION:\s*READ_FILE\s+FILE:\s*([^\n]+)',
@@ -2284,6 +2464,111 @@ Start each response with OPERATION blocks. Read files FIRST, then make edits.
                 return f"ERROR: Unknown tool '{name}'"
         except Exception as e:
             return f"ERROR: {name} failed: {str(e)}"
+
+    def _extract_balanced_json_object(self, content: str, start_index: int) -> Tuple[Optional[str], int]:
+        """Extract a balanced JSON object from free-form text."""
+        if start_index >= len(content) or content[start_index] != "{":
+            return None, start_index
+
+        depth = 0
+        in_string = False
+        escape = False
+
+        for index in range(start_index, len(content)):
+            char = content[index]
+            if in_string:
+                if escape:
+                    escape = False
+                elif char == "\\":
+                    escape = True
+                elif char == '"':
+                    in_string = False
+                continue
+
+            if char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    return content[start_index:index + 1], index + 1
+
+        return None, start_index
+
+    def _extract_text_tool_calls(self, content: str) -> List[Tuple[str, Dict[str, Any]]]:
+        """Parse text directives like [TOOL_CALLS]edit_file{...}."""
+        marker = "[TOOL_CALLS]"
+        cursor = 0
+        calls: List[Tuple[str, Dict[str, Any]]] = []
+
+        while True:
+            start = content.find(marker, cursor)
+            if start == -1:
+                break
+
+            cursor = start + len(marker)
+            while cursor < len(content) and content[cursor].isspace():
+                cursor += 1
+
+            name_start = cursor
+            while cursor < len(content) and (content[cursor].isalnum() or content[cursor] in {"_", "-"}):
+                cursor += 1
+            tool_name = content[name_start:cursor].strip()
+            if not tool_name:
+                continue
+
+            while cursor < len(content) and content[cursor].isspace():
+                cursor += 1
+
+            args: Dict[str, Any] = {}
+            if cursor < len(content) and content[cursor] == "{":
+                raw_json, next_cursor = self._extract_balanced_json_object(content, cursor)
+                if raw_json:
+                    try:
+                        args = json.loads(raw_json)
+                    except json.JSONDecodeError:
+                        args = {}
+                    cursor = next_cursor
+
+            calls.append((tool_name, args))
+
+        return calls
+
+    def _execute_text_tool_calls(self, content: str) -> List[str]:
+        """Execute parsed text tool calls and guard against repeated no-op loops."""
+        calls = self._extract_text_tool_calls(content)
+        if not calls:
+            return []
+
+        signature = json.dumps(
+            [{"name": name, "args": args} for name, args in calls],
+            sort_keys=True,
+        )
+        modified_before = self._files_modified_count
+        results: List[str] = []
+
+        for tool_name, args in calls:
+            result = self._execute_tool(tool_name, args)
+            results.append(f"{tool_name}: {result}")
+
+        if self._files_modified_count > modified_before:
+            self._last_text_tool_signature = None
+            self._repeated_text_tool_calls = 0
+            return results
+
+        if signature == self._last_text_tool_signature:
+            self._repeated_text_tool_calls += 1
+        else:
+            self._last_text_tool_signature = signature
+            self._repeated_text_tool_calls = 1
+
+        if self._repeated_text_tool_calls >= 3:
+            raise RuntimeError(
+                "Fixer model repeated identical text tool calls without applying changes"
+            )
+
+        return results
 
     def _tool_read_file(self, args: Dict[str, Any]) -> str:
         """Read a file from the project."""
@@ -2780,7 +3065,10 @@ Start each response with OPERATION blocks. Read files FIRST, then make edits.
         # These are almost always needed for any frontend fix
         entry_files = [
             'frontend/src/App.tsx',
+            'frontend/src/router/AppRouter.tsx',
             'frontend/src/main.tsx',
+            'frontend/src/pages/index.ts',
+            'frontend/src/components/layout/index.ts',
         ]
 
         # For specific routes, try to find the page component
@@ -2868,7 +3156,71 @@ Start each response with OPERATION blocks. Read files FIRST, then make edits.
                         except Exception:
                             pass
 
+        module_export_match = re.search(
+            r"Module '\"([^\"]+)\"' has no exported member '([^']+)'",
+            all_error_text,
+        )
+        if module_export_match:
+            module_path = module_export_match.group(1)
+            member_name = module_export_match.group(2)
+            if module_path.startswith('@/'):
+                rel = module_path.replace('@/', '')
+                for pattern in [
+                    f'frontend/src/{rel}/index.ts',
+                    f'frontend/src/{rel}/index.tsx',
+                    f'frontend/src/{rel}/{member_name}.ts',
+                    f'frontend/src/{rel}/{member_name}.tsx',
+                    f'frontend/src/{rel}/{member_name}/index.ts',
+                    f'frontend/src/{rel}/{member_name}/index.tsx',
+                ]:
+                    if read_count >= MAX_PRE_READ:
+                        break
+                    if pattern in files_to_read:
+                        continue
+                    full = self.project_root / pattern
+                    if full.exists() and full.is_file():
+                        try:
+                            content = full.read_text(encoding='utf-8', errors='replace')
+                            numbered = '\n'.join(
+                                f"{i:4d} | {line}"
+                                for i, line in enumerate(content.split('\n'), 1)
+                            )
+                            files_to_read[pattern] = numbered
+                            read_count += 1
+                            self._files_read_count += 1
+                            if self._current_attempt and pattern not in self._current_attempt.files_read:
+                                self._current_attempt.files_read.append(pattern)
+                            print(f"[CODEBASE-FIXER] ðŸ“– Pre-read (from missing export): {pattern}")
+                        except Exception:
+                            pass
+
         return files_to_read
+
+    def _get_effective_parallel_llm(self, requested_parallelism: int) -> int:
+        """Cap fixer parallelism to provider capacity to avoid self-inflicted 429s."""
+        effective = max(1, requested_parallelism)
+        fixer_config = self.config.get('agents', {}).get('fixer', {})
+        system_config = self.config.get('system', {})
+        configured_cap = system_config.get('max_parallel_fixer_llm')
+        if configured_cap is not None:
+            effective = min(effective, max(1, int(configured_cap)))
+        provider = fixer_config.get('provider', 'anthropic')
+
+        if provider == 'nvidia':
+            effective = min(effective, max(1, int(system_config.get('max_parallel_fixer_llm_nvidia', 1))))
+            key_count = len(getattr(self.ai_interface, 'nvidia_keys', []) or [])
+            if key_count > 0:
+                capped = min(effective, key_count)
+                if capped < effective:
+                    print(
+                        f"[BATCH-FIXER] Capping parallel NVIDIA fixer jobs to {capped} "
+                        f"for {key_count} configured API key(s)"
+                    )
+                effective = capped
+            else:
+                effective = 1
+
+        return max(1, effective)
 
     def _is_safe_path(self, path_str: str) -> bool:
         """Check if a path is safe to access."""

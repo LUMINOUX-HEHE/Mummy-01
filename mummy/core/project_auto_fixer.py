@@ -13,6 +13,7 @@ This module provides automatic fixes for:
 10. Path alias configuration
 """
 
+import os
 import re
 import json
 import shutil
@@ -53,7 +54,11 @@ class ProjectAutoFixer:
         self.fixes_applied: List[FixResult] = []
         self.backup_dir = self.project_root / '.mummy_fix_backups'
         
-    def fix_all(self, validation_result: ProjectValidationResult = None) -> List[FixResult]:
+    def fix_all(
+        self,
+        validation_result: ProjectValidationResult = None,
+        mistake_ids: Optional[set[int]] = None,
+    ) -> List[FixResult]:
         """
         Fix all auto-fixable issues.
         
@@ -75,7 +80,7 @@ class ProjectAutoFixer:
         
         # Fix each auto-fixable mistake
         for mistake in validation_result.mistakes:
-            if mistake.auto_fixable:
+            if mistake.auto_fixable and (mistake_ids is None or mistake.mistake_id in mistake_ids):
                 result = self._fix_mistake(mistake)
                 self.fixes_applied.append(result)
                 
@@ -404,7 +409,7 @@ class ProjectAutoFixer:
     
     def _fix_missing_routes(self, mistake: MistakeReport) -> FixResult:
         """
-        Add missing routes to App.tsx.
+        Add missing routes for generated pages to the main router file.
         """
         files_modified = []
         
@@ -420,49 +425,117 @@ class ProjectAutoFixer:
                     error="Frontend src not found"
                 )
             
-            app_file = frontend_src / 'App.tsx'
-            if not app_file.exists():
+            route_file = None
+            for candidate in [
+                frontend_src / 'router' / 'AppRouter.tsx',
+                frontend_src / 'router' / 'AppRouter.ts',
+                frontend_src / 'router' / 'index.tsx',
+                frontend_src / 'router' / 'index.ts',
+                frontend_src / 'App.tsx',
+                frontend_src / 'App.jsx',
+            ]:
+                if candidate.exists():
+                    route_file = candidate
+                    break
+
+            if route_file is None:
                 return FixResult(
                     success=False,
                     mistake_id=7,
-                    fix_description="App.tsx not found",
+                    fix_description="No router entry file found",
                     files_modified=[],
                     files_deleted=[],
-                    error="App.tsx not found"
+                    error="Router entry file not found"
                 )
-            
-            content = app_file.read_text(encoding='utf-8')
+
+            pages_dir = frontend_src / 'pages'
+            if not pages_dir.exists():
+                return FixResult(
+                    success=False,
+                    mistake_id=7,
+                    fix_description="Pages directory not found",
+                    files_modified=[],
+                    files_deleted=[],
+                    error="Pages directory not found"
+                )
+
+            content = route_file.read_text(encoding='utf-8')
             original_content = content
-            
-            # Check for Login page
-            login_page = frontend_src / 'pages' / 'Login.tsx'
-            if login_page.exists() and '/login' not in content.lower():
-                # Add Login import
-                login_import = "import { Login } from './pages/Login';\n"
-                if "import { Login }" not in content:
-                    # Find last import
-                    import_match = re.search(r"(import.*?from.*?;\n)(?!import)", content)
-                    if import_match:
-                        insert_pos = import_match.end()
-                        content = content[:insert_pos] + login_import + content[insert_pos:]
-                
-                # Add Login route
-                route_pattern = r"(<Route\s+path=[\"']/[\"'][^>]*>)"
-                route_match = re.search(route_pattern, content)
-                if route_match:
-                    login_route = '\n          <Route path="/login" element={<Login />} />'
-                    insert_pos = route_match.end()
-                    content = content[:insert_pos] + login_route + content[insert_pos:]
-            
+
+            page_files = [
+                page_file for page_file in sorted(pages_dir.rglob('*.tsx')) + sorted(pages_dir.rglob('*.ts'))
+                if page_file.is_file()
+                and page_file.name != 'index.ts'
+                and not page_file.name.startswith('_')
+                and '.test.' not in page_file.name
+                and '.spec.' not in page_file.name
+            ]
+            if not page_files:
+                return FixResult(
+                    success=True,
+                    mistake_id=7,
+                    fix_description="No page files required route fixes",
+                    files_modified=[],
+                    files_deleted=[],
+                )
+
+            pages_import_path = self._relative_module_import(route_file.parent, pages_dir)
+            if not pages_import_path.startswith('.'):
+                pages_import_path = './' + pages_import_path
+
+            route_entries: List[str] = []
+            import_symbols: List[str] = []
+            existing_routes = set(re.findall(r'path\s*=\s*["\']([^"\']+)["\']', content))
+            existing_imported_symbols = set(
+                re.findall(r'^\s*import\s+(?:\{([^}]+)\}|(\w+)).*from', content, re.MULTILINE)
+            )
+            flattened_imports = set()
+            for named_group, default_group in existing_imported_symbols:
+                if named_group:
+                    flattened_imports.update(part.strip() for part in named_group.split(',') if part.strip())
+                if default_group:
+                    flattened_imports.add(default_group.strip())
+
+            for page_file in page_files:
+                component_name, route_path = self._derive_route_target(page_file, pages_dir)
+                if not component_name or not route_path:
+                    continue
+
+                if route_path not in existing_routes and f'path="{route_path}"' not in content and f"path='{route_path}'" not in content:
+                    route_entries.append(f'          <Route path="{route_path}" element={{<{component_name} />}} />')
+                if component_name not in flattened_imports:
+                    import_symbols.append(component_name)
+
+            if import_symbols:
+                unique_symbols = []
+                seen_symbols = set()
+                for symbol in import_symbols:
+                    if symbol not in seen_symbols:
+                        unique_symbols.append(symbol)
+                        seen_symbols.add(symbol)
+                import_line = f"import {{ {', '.join(unique_symbols)} }} from '{pages_import_path}';\n"
+                last_import = None
+                for match in re.finditer(r'^\s*import .+?;\s*$', content, re.MULTILINE):
+                    last_import = match
+                if last_import:
+                    insert_pos = last_import.end()
+                    content = content[:insert_pos] + "\n" + import_line + content[insert_pos:]
+                else:
+                    content = import_line + "\n" + content
+
+            if route_entries and '</Routes>' in content:
+                insertion = "\n" + "\n".join(route_entries)
+                content = content.replace('</Routes>', insertion + "\n        </Routes>", 1)
+
             if content != original_content:
-                self._backup_file(app_file)
-                app_file.write_text(content, encoding='utf-8')
-                files_modified.append(str(app_file.relative_to(self.project_root)))
-            
+                self._backup_file(route_file)
+                route_file.write_text(content, encoding='utf-8')
+                files_modified.append(str(route_file.relative_to(self.project_root)))
+             
             return FixResult(
                 success=True,
                 mistake_id=7,
-                fix_description="Added missing routes",
+                fix_description="Added missing routes for generated pages",
                 files_modified=files_modified,
                 files_deleted=[]
             )
@@ -476,6 +549,36 @@ class ProjectAutoFixer:
                 files_deleted=[],
                 error=str(e)
             )
+
+    @staticmethod
+    def _relative_module_import(from_dir: Path, target_dir: Path) -> str:
+        """Build a relative import path without file extension."""
+        rel_path = target_dir.relative_to(from_dir) if target_dir.is_relative_to(from_dir) else None
+        if rel_path is not None:
+            normalized = str(rel_path).replace('\\', '/')
+            return normalized or '.'
+
+        relative = os.path.relpath(target_dir, from_dir).replace('\\', '/')
+        return relative
+
+    @staticmethod
+    def _derive_route_target(page_file: Path, pages_dir: Path) -> Tuple[Optional[str], Optional[str]]:
+        """Infer the component import name and desired route path for a page file."""
+        relative_page = page_file.relative_to(pages_dir).with_suffix('')
+        stem = relative_page.stem
+        base_name = re.sub(r'Page$', '', stem)
+        route_parts = [part.lower() for part in relative_page.parts[:-1]]
+        normalized_base = base_name.lower()
+
+        if normalized_base in {'notfound', 'not_found'}:
+            route_path = '*'
+        elif normalized_base in {'home', 'landing'}:
+            route_path = '/'
+        else:
+            route_path = '/' + '/'.join(route_parts + [normalized_base]).strip('/')
+
+        component_name = base_name if stem.endswith('Page') and base_name else stem
+        return component_name, route_path
     
     # =========================================================================
     # FIX #8: Hardcoded API URLs

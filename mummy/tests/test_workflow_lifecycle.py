@@ -7,6 +7,7 @@ competitive research, and project planning.
 
 import pytest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from mummy.workflow_manager import WorkflowManager
@@ -287,6 +288,84 @@ class TestProjectPlanning:
         content = plan_path.read_text(encoding='utf-8')
         
         assert len(content) > 0
+
+
+class TestPreCodingBootstrap:
+    """Tests for pre-coding folder bootstrap and dependency installation."""
+
+    def test_minimal_frontend_setup_targets_frontend_subdir(self, lifecycle_manager, lifecycle_project_root):
+        """Fallback frontend setup should write into frontend/ instead of repo root."""
+        lifecycle_manager._create_minimal_project_setup({
+            "frontend_framework": "react",
+            "use_typescript": True,
+        })
+
+        assert (lifecycle_project_root / "frontend" / "package.json").exists()
+        assert (lifecycle_project_root / "frontend" / "tsconfig.json").exists()
+        assert not (lifecycle_project_root / "package.json").exists()
+
+    def test_pre_coding_dependency_install_bootstraps_frontend_and_python_backend(
+        self,
+        lifecycle_manager,
+        lifecycle_project_root,
+        monkeypatch,
+    ):
+        """Pre-coding install should create folders and run language-aware installs."""
+        lifecycle_manager.project_scope = {
+            "needs_backend": True,
+            "needs_frontend": True,
+            "needs_database": False,
+            "tech_stack": {
+                "frontend_framework": "react",
+                "backend_framework": "fastapi",
+                "backend_language": "Python",
+                "use_typescript": True,
+            },
+            "is_multipage": False,
+        }
+
+        commands = []
+
+        def fake_which(name):
+            tool_map = {
+                "npm": "npm",
+                "npm.cmd": "npm",
+                "npm.exe": "npm",
+                "node": "node",
+                "node.exe": "node",
+                "python": "python",
+                "python3": "python",
+                "pip": "pip",
+                "pip3": "pip",
+            }
+            return tool_map.get(name)
+
+        def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None, shell=None):
+            commands.append((cmd, cwd))
+            return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+        monkeypatch.setattr("shutil.which", fake_which)
+        monkeypatch.setattr("subprocess.run", fake_run)
+
+        lifecycle_manager._execute_dependency_installation()
+
+        assert (lifecycle_project_root / "frontend").exists()
+        assert (lifecycle_project_root / "frontend" / "package.json").exists()
+        assert (lifecycle_project_root / "backend").exists()
+        assert (lifecycle_project_root / "backend" / "requirements.txt").exists()
+        assert (lifecycle_project_root / "backend" / "app" / "main.py").exists()
+
+        frontend_install = any(
+            cmd == ["npm", "install", "--legacy-peer-deps"] and cwd == str(lifecycle_project_root / "frontend")
+            for cmd, cwd in commands
+        )
+        backend_install = any(
+            cmd == ["pip", "install", "-r", "requirements.txt"] and cwd == str(lifecycle_project_root / "backend")
+            for cmd, cwd in commands
+        )
+
+        assert frontend_install
+        assert backend_install
 
 
 class TestFullLifecycle:

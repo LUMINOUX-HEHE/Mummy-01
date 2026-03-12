@@ -41,6 +41,7 @@ class WorkflowState(str, Enum):
     REQUIREMENT_ANALYSIS = "requirement_analysis"
     COMPETITIVE_RESEARCH = "competitive_research"
     ARCHITECTURE = "architecture"
+    SEARCH_ARCHITECTURE = "search_architecture"
     DESIGN_RESEARCH = "design_research"
     BACKEND_CODING = "backend_coding"
     FRONTEND_CODING = "frontend_coding"

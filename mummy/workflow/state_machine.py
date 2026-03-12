@@ -12,10 +12,23 @@ from typing import Dict, List, Optional, Set
 
 # Import unified WorkflowState from core/types.py - this is the canonical source
 from mummy.core.types import WorkflowState
+from mummy.core.domain_contracts import (
+    DOMAIN_PHASE_DEPENDENCIES,
+    DOMAIN_PHASE_ORDER,
+    DomainPhase,
+)
 
 
 # Backward compatibility - re-export WorkflowState
-__all__ = ['WorkflowState', 'VALID_STATE_TRANSITIONS', 'VALID_ROLLBACK_STATES']
+__all__ = [
+    'WorkflowState',
+    'DomainPhase',
+    'DOMAIN_PHASES_CONFIG',
+    'DOMAIN_PHASE_DEPENDENCIES',
+    'get_domain_phase_sequence',
+    'VALID_STATE_TRANSITIONS',
+    'VALID_ROLLBACK_STATES',
+]
 
 
 class WorkflowStateLocal(Enum):
@@ -39,7 +52,12 @@ class WorkflowStateLocal(Enum):
 
 
 class FrontendPhase(Enum):
-    """Frontend multi-phase generation states - 7 phases for better token management"""
+    """Frontend phase containers.
+
+    The enum remains layer-oriented for compatibility, but enterprise execution now
+    slices these phases into bounded-context batches (auth, workspace, projects,
+    tasks, chat, analytics, admin, accessibility) after the initial foundation.
+    """
     PROJECT_SETUP = "project_setup"      # Phase 1: Config files, dependencies, environment
     ARCHITECTURE = "architecture"        # Phase 2: Structure & routing setup
     UI_COMPONENTS = "ui_components"      # Phase 3: Base UI library (Button, Card, Input, Modal)
@@ -50,7 +68,12 @@ class FrontendPhase(Enum):
 
 
 class BackendPhase(Enum):
-    """Backend multi-phase generation states - solves token limit issues"""
+    """Backend phase containers.
+
+    The enum remains layer-oriented for compatibility, but enterprise execution now
+    runs these phases as bounded-context vertical slices instead of one broad pass
+    across every domain at once.
+    """
     PROJECT_SETUP = "project_setup"      # Project configuration (package.json, tsconfig, nest-cli.json)
     DATABASE = "database"                # Database configuration, connections, migrations
     MODELS = "models"                    # Data models & schemas
@@ -90,7 +113,7 @@ class WorkflowException(Exception):
     pass
 
 
-# Frontend multi-phase configuration - 7 phases for better token management
+# Frontend multi-phase configuration - 7 compatibility phases with domain-sliced execution
 # NOTE: max_tokens values set to 16000 to prevent truncation issues with large code generation
 FRONTEND_PHASES_CONFIG = {
     FrontendPhase.PROJECT_SETUP: {
@@ -153,12 +176,12 @@ FRONTEND_PHASES_CONFIG = {
     }
 }
 
-# Backend multi-phase configuration
+# Backend multi-phase configuration - legacy layers executed via domain slices when available
 # NOTE: max_tokens values set to 16000 to prevent truncation issues with large code generation
 BACKEND_PHASES_CONFIG = {
     BackendPhase.PROJECT_SETUP: {
         "name": "Backend Project Setup",
-        "description": "Project configuration files: package.json, tsconfig.json, nest-cli.json, main.ts, app.module.ts",
+        "description": "Project configuration files: package.json, tsconfig.json, nest-cli.json, main.ts, app.module.ts, Dockerfile, .dockerignore",
         "max_tokens": 16000,  # Increased to prevent truncation
         "temperature": 0.1,
         "outputs": ["BACKEND_PROJECT_SETUP_MANIFEST.json", "package.json", "tsconfig.json", "nest-cli.json"],
@@ -228,6 +251,82 @@ BACKEND_PHASES_CONFIG = {
         "outputs": ["API_CONTRACT.json", "FRONTEND_API_INTEGRATION.json", "BACKEND_MANIFEST.json"],
         "dependencies": [BackendPhase.CONTROLLERS, BackendPhase.SERVICES, BackendPhase.MIDDLEWARE, BackendPhase.SECURITY]
     }
+}
+
+# Domain-first orchestration configuration.
+# The legacy backend/frontend phases remain available as implementation detail,
+# but the workflow now has an explicit domain dependency graph to execute against.
+DOMAIN_PHASES_CONFIG = {
+    DomainPhase.PLATFORM_FOUNDATION: {
+        "name": "Platform Foundation",
+        "description": "Foundation, contracts, storage, search, queues, and runtime shell.",
+        "dependencies": [],
+        "legacy_backend_phases": ["project_setup", "database", "integration"],
+        "legacy_frontend_phases": ["project_setup", "architecture", "ui_components", "layout"],
+    },
+    DomainPhase.AUTH_IDENTITY: {
+        "name": "Auth & Identity",
+        "description": "Authentication, profile, credential lifecycle, and OAuth adapters.",
+        "dependencies": [DomainPhase.PLATFORM_FOUNDATION],
+        "legacy_backend_phases": ["models", "routes", "controllers", "services", "security", "integration"],
+        "legacy_frontend_phases": ["pages_auth", "styling_integration"],
+    },
+    DomainPhase.ORG_RBAC: {
+        "name": "Organizations & RBAC",
+        "description": "Organizations, memberships, team topology, roles, and permissions.",
+        "dependencies": [DomainPhase.AUTH_IDENTITY],
+        "legacy_backend_phases": ["models", "routes", "controllers", "services", "security"],
+        "legacy_frontend_phases": ["architecture", "layout", "pages_auth", "pages_core"],
+    },
+    DomainPhase.PROJECTS_WORKFLOWS: {
+        "name": "Projects & Workflows",
+        "description": "Projects, boards, workflows, sprints, and planning lifecycle.",
+        "dependencies": [DomainPhase.ORG_RBAC],
+        "legacy_backend_phases": ["models", "routes", "controllers", "services", "integration"],
+        "legacy_frontend_phases": ["pages_core", "styling_integration"],
+    },
+    DomainPhase.TASKS_EXECUTION: {
+        "name": "Tasks & Execution",
+        "description": "Tasks, dependencies, attachments, comments, and time tracking.",
+        "dependencies": [DomainPhase.PROJECTS_WORKFLOWS],
+        "legacy_backend_phases": ["models", "routes", "controllers", "services", "integration"],
+        "legacy_frontend_phases": ["pages_core", "styling_integration"],
+    },
+    DomainPhase.COMMUNICATION_REALTIME: {
+        "name": "Communication & Realtime",
+        "description": "Chat, presence, websocket delivery, and WebRTC signaling.",
+        "dependencies": [DomainPhase.AUTH_IDENTITY, DomainPhase.ORG_RBAC, DomainPhase.TASKS_EXECUTION],
+        "legacy_backend_phases": ["routes", "controllers", "services", "integration"],
+        "legacy_frontend_phases": ["pages_core", "styling_integration"],
+    },
+    DomainPhase.NOTIFICATIONS_INTEGRATIONS: {
+        "name": "Notifications & Integrations",
+        "description": "Notification delivery pipelines and third-party integration adapters.",
+        "dependencies": [DomainPhase.TASKS_EXECUTION, DomainPhase.COMMUNICATION_REALTIME],
+        "legacy_backend_phases": ["routes", "controllers", "services", "middleware", "integration"],
+        "legacy_frontend_phases": ["pages_core", "styling_integration"],
+    },
+    DomainPhase.ANALYTICS_REPORTING: {
+        "name": "Analytics & Reporting",
+        "description": "Analytics aggregates, reporting APIs, and export surfaces.",
+        "dependencies": [DomainPhase.PROJECTS_WORKFLOWS, DomainPhase.TASKS_EXECUTION],
+        "legacy_backend_phases": ["routes", "controllers", "services", "integration"],
+        "legacy_frontend_phases": ["pages_core", "styling_integration"],
+    },
+    DomainPhase.ADMIN_BILLING: {
+        "name": "Admin & Billing",
+        "description": "Admin controls, audit logging, subscriptions, and Stripe integration.",
+        "dependencies": [DomainPhase.ORG_RBAC, DomainPhase.ANALYTICS_REPORTING],
+        "legacy_backend_phases": ["routes", "controllers", "services", "security", "integration"],
+        "legacy_frontend_phases": ["pages_core", "styling_integration"],
+    },
+    DomainPhase.EXPERIENCE_ACCESSIBILITY: {
+        "name": "Experience & Accessibility",
+        "description": "Theming, preferences, i18n, shortcuts, and accessibility polish.",
+        "dependencies": [DomainPhase.PLATFORM_FOUNDATION, DomainPhase.AUTH_IDENTITY],
+        "legacy_backend_phases": ["integration"],
+        "legacy_frontend_phases": ["ui_components", "layout", "styling_integration"],
+    },
 }
 
 # Testing multi-phase configuration
@@ -320,6 +419,14 @@ REVIEW_PHASES_CONFIG = {
         "checks": ["aria_labels", "keyboard_nav", "color_contrast", "screen_reader"]
     }
 }
+
+
+def get_domain_phase_sequence(required_domains: Optional[List[str]] = None) -> List[DomainPhase]:
+    """Return the dependency-ordered domain phase sequence."""
+    if not required_domains:
+        return [DomainPhase(domain_key) for domain_key in DOMAIN_PHASE_ORDER]
+    required_set = set(required_domains)
+    return [DomainPhase(domain_key) for domain_key in DOMAIN_PHASE_ORDER if domain_key in required_set]
 
 
 # Define valid state transitions for the workflow state machine
@@ -418,6 +525,7 @@ def get_resume_phase(state: WorkflowState, project_scope: Dict) -> str:
     state_to_phase = {
         WorkflowState.PLANNING: "ARCHITECTURE",
         WorkflowState.ARCHITECTURE: "DESIGN_RESEARCH",
+        WorkflowState.SEARCH_ARCHITECTURE: "DESIGN_RESEARCH",
         WorkflowState.DESIGN_RESEARCH: "BACKEND_CODING" if project_scope.get('needs_backend') else "FRONTEND_CODING",
         WorkflowState.BACKEND_CODING: "FRONTEND_CODING",
         WorkflowState.FRONTEND_CODING: "CODE_VALIDATION",

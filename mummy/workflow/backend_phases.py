@@ -24,7 +24,25 @@ from .state_machine import (
     BACKEND_PHASES_CONFIG,
     WorkflowException,
 )
+from .agent_operating_contract import (
+    build_agent_operating_contract,
+    build_workspace_snapshot,
+)
+from .phase_execution_brief import build_backend_execution_brief
+from .phase_dossier import write_phase_dossier
+from .phase_todo_batches import build_backend_phase_todo_batches
+from .phase_iteration import (
+    build_iteration_feedback,
+    evaluate_todo_progress,
+    format_todo_targets,
+    inspect_todo_targets,
+    rebuild_todo_batch_payload,
+)
+from .repo_intelligence import build_repo_intelligence, inspect_repository_files
+from ..core.json_response_parser import extract_json_objects
 from ..core.validation_gates import ValidationGates
+
+FILE_PATH_PATTERN = r'(?:[a-zA-Z0-9_.-]+[\\/])*[a-zA-Z0-9_.-]+'
 
 
 class BackendPhaseExecutor:
@@ -41,6 +59,23 @@ class BackendPhaseExecutor:
     # Class-level cache for context summaries (shared across instances)
     _context_cache: Dict[str, str] = {}
     _context_cache_lock = threading.Lock()
+    _CONTRACT_ARTIFACT_PATHS = (
+        "planning/APPSPEC.json",
+        "planning/COMPILER_PLAN.json",
+        "testing/CERTIFICATION_RUNTIME_PLAN.json",
+        "planning/LLM_RESTRICTIONS.json",
+        "planning/GENERATION_CONTRACT.json",
+        "planning/TEMPLATE_SCOPE_POLICY.json",
+        "planning/DOMAIN_FEATURE_MANIFEST.json",
+        "contracts/OPENAPI.json",
+        "contracts/GRAPHQL_SCHEMA.graphql",
+        "contracts/PERMISSION_MATRIX.json",
+        "contracts/ENTITY_RELATIONSHIPS.json",
+        "contracts/EVENT_CATALOG.json",
+        "contracts/STORAGE_INTEGRATIONS.json",
+    )
+    _PROMPT_CACHE: Dict[str, str] = {}
+    _PROMPT_CACHE_LOCK = threading.Lock()
     
     def __init__(
         self,
@@ -60,6 +95,9 @@ class BackendPhaseExecutor:
         self.timeout_per_phase = timeout_per_phase
         self.all_materialized_files: set = set()
         self.validation_gates = ValidationGates(config)
+        self._agents_dir = Path(__file__).parent.parent / "agents"
+        self._contract_context_cache_key: Optional[str] = None
+        self._contract_context_cache_value = ""
         
         # File generation tracker for vibe-coding-style live output
         self.tracker = generation_tracker
@@ -101,6 +139,106 @@ class BackendPhaseExecutor:
                 pass
         
         self.all_materialized_files.add(relative_path)
+
+    def _build_contract_context_cache_key(self) -> Optional[str]:
+        """Build a stable fingerprint for contract artifacts to avoid redundant reads."""
+        artifacts_root = getattr(self.artifact_manager, "artifacts_path", None)
+        if not artifacts_root:
+            return None
+
+        fingerprint_parts: List[str] = []
+        for artifact_path in self._CONTRACT_ARTIFACT_PATHS:
+            artifact_file = Path(artifacts_root) / artifact_path
+            if artifact_file.exists():
+                stat = artifact_file.stat()
+                fingerprint_parts.append(
+                    f"{artifact_path}:{stat.st_mtime_ns}:{stat.st_size}"
+                )
+            else:
+                fingerprint_parts.append(f"{artifact_path}:missing")
+        return hashlib.sha256("|".join(fingerprint_parts).encode("utf-8")).hexdigest()
+
+    def _load_prompt_template(self, prompt_filename: str, fallback_prompt: str) -> str:
+        """Load optimized prompt templates once per process."""
+        prompt_path = self._agents_dir / prompt_filename
+        cache_key = str(prompt_path.resolve())
+
+        with self._PROMPT_CACHE_LOCK:
+            cached_prompt = self._PROMPT_CACHE.get(cache_key)
+        if cached_prompt is not None:
+            return cached_prompt
+
+        if prompt_path.exists():
+            prompt_text = prompt_path.read_text(encoding='utf-8')
+        else:
+            prompt_text = fallback_prompt
+
+        with self._PROMPT_CACHE_LOCK:
+            self._PROMPT_CACHE[cache_key] = prompt_text
+        return prompt_text
+
+    def _read_project_files(self, relative_paths: List[str]) -> Dict[str, str]:
+        """Read generated or requested project files concurrently."""
+        unique_paths = list(dict.fromkeys(relative_paths))
+        if not unique_paths:
+            return {}
+
+        def _read_one(relative_path: str) -> Optional[Tuple[str, str]]:
+            try:
+                full_path = self.project_root / relative_path
+                if not full_path.exists():
+                    return None
+                return relative_path, full_path.read_text(encoding='utf-8')
+            except Exception:
+                return None
+
+        max_workers = min(8, len(unique_paths))
+        if max_workers <= 1:
+            loaded = (_read_one(path) for path in unique_paths)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                loaded = executor.map(_read_one, unique_paths)
+
+        results: Dict[str, str] = {}
+        for item in loaded:
+            if item is not None:
+                rel_path, content = item
+                results[rel_path] = content
+        return results
+
+    def _build_contract_context(self) -> str:
+        """Load contract-first planning artifacts for backend generation phases."""
+        cache_key = self._build_contract_context_cache_key()
+        if (
+            cache_key is not None
+            and cache_key == self._contract_context_cache_key
+        ):
+            return self._contract_context_cache_value
+
+        sections: List[str] = []
+        for artifact_path in self._CONTRACT_ARTIFACT_PATHS:
+            if not self.artifact_manager.artifact_exists(artifact_path):
+                continue
+            try:
+                content = self.artifact_manager.read_artifact(artifact_path)
+            except Exception:
+                continue
+            sections.append(f"=== {artifact_path} ===\n{content[:2500]}")
+        if not sections:
+            self._contract_context_cache_key = cache_key
+            self._contract_context_cache_value = ""
+            return ""
+
+        contract_context = (
+            "=== CONTRACT-FIRST ARTIFACTS (AUTHORITATIVE) ===\n"
+            "Generate code from these artifacts, not directly from prose.\n"
+            "Do not invent critical-path behavior outside APPSPEC, module-pack, and compiler constraints.\n\n"
+            + "\n\n".join(sections)
+            + "\n\n"
+        )
+        self._contract_context_cache_key = cache_key
+        self._contract_context_cache_value = contract_context
+        return contract_context
     
     def _stream_phase_with_extraction(
         self,
@@ -191,14 +329,8 @@ class BackendPhaseExecutor:
                 retry_reason = f"model output only READ_FILE operations ({len(read_file_paths)} files) instead of generating code"
                 if read_file_paths:
                     file_contents = []
-                    for rf_path in read_file_paths:
-                        try:
-                            full_path = self.project_root / rf_path
-                            if full_path.exists():
-                                fc = full_path.read_text(encoding='utf-8')
-                                file_contents.append(f"--- {rf_path} ---\n{fc}")
-                        except Exception:
-                            pass
+                    for rf_path, fc in self._read_project_files(read_file_paths).items():
+                        file_contents.append(f"--- {rf_path} ---\n{fc}")
                     if file_contents:
                         extra_context = "\n\nHere are the files you requested:\n\n" + "\n\n".join(file_contents) + "\n\n"
                         print(f"[BACKEND] Injecting {len(file_contents)} requested file contents into retry prompt")
@@ -876,9 +1008,24 @@ class BackendPhaseExecutor:
             "tech_stack": tech_stack,
             "project_description": project_description,  # CRITICAL: Pass domain context
         }
+        ordered_phases = [
+            BackendPhase.PROJECT_SETUP,
+            BackendPhase.DATABASE,
+            BackendPhase.MODELS,
+            BackendPhase.ROUTES,
+            BackendPhase.CONTROLLERS,
+            BackendPhase.SERVICES,
+            BackendPhase.MIDDLEWARE,
+            BackendPhase.SECURITY,
+            BackendPhase.INTEGRATION,
+        ]
         
         # Phase 0: PROJECT_SETUP (must run first - creates backend structure)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.PROJECT_SETUP]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.PROJECT_SETUP)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.PROJECT_SETUP, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Project Setup")
@@ -886,8 +1033,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             project_setup_result = self._execute_phase(BackendPhase.PROJECT_SETUP, phase_context)
+            project_setup_result = self._refresh_phase_result_from_disk(BackendPhase.PROJECT_SETUP, project_setup_result)
             phase_context["project_setup_result"] = project_setup_result
             self._validate_phase_or_raise(BackendPhase.PROJECT_SETUP, project_setup_result, phase_context)
+            self._record_phase_review(BackendPhase.PROJECT_SETUP, project_setup_result, [])
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Project Setup", len(project_setup_result.get('materialized_files', [])))
@@ -906,6 +1055,10 @@ class BackendPhaseExecutor:
         
         # Phase 1: DATABASE (depends on PROJECT_SETUP)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.DATABASE]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.DATABASE)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.DATABASE, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Database Configuration & Setup")
@@ -913,8 +1066,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             database_result = self._execute_phase(BackendPhase.DATABASE, phase_context)
+            database_result = self._refresh_phase_result_from_disk(BackendPhase.DATABASE, database_result)
             phase_context["database_result"] = database_result
             self._validate_phase_or_raise(BackendPhase.DATABASE, database_result, phase_context)
+            self._record_phase_review(BackendPhase.DATABASE, database_result, [])
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Database Configuration & Setup", len(database_result.get('materialized_files', [])))
@@ -934,6 +1089,10 @@ class BackendPhaseExecutor:
         # Phase 2: MODELS (depends on PROJECT_SETUP and DATABASE)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.MODELS]['name']} ===")
         print(f"[BACKEND] DEBUG: Starting MODELS phase execution...")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.MODELS)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.MODELS, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Data Models & Schemas")
@@ -941,8 +1100,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             models_result = self._execute_phase(BackendPhase.MODELS, phase_context)
+            models_result = self._refresh_phase_result_from_disk(BackendPhase.MODELS, models_result)
             phase_context["models_result"] = models_result
             self._validate_phase_or_raise(BackendPhase.MODELS, models_result, phase_context)
+            self._record_phase_review(BackendPhase.MODELS, models_result, [])
             print(f"[BACKEND] DEBUG: MODELS phase completed. success={models_result.get('success')}")
             print(f"[BACKEND] DEBUG: MODELS phase files count={len(models_result.get('materialized_files', []))}")
             
@@ -971,6 +1132,10 @@ class BackendPhaseExecutor:
         
         # Phase 3: ROUTES (depends on MODELS)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.ROUTES]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.ROUTES)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.ROUTES, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "API Routes & Endpoints")
@@ -978,8 +1143,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             routes_result = self._execute_phase(BackendPhase.ROUTES, phase_context)
+            routes_result = self._refresh_phase_result_from_disk(BackendPhase.ROUTES, routes_result)
             phase_context["routes_result"] = routes_result
             self._validate_phase_or_raise(BackendPhase.ROUTES, routes_result, phase_context)
+            self._record_phase_review(BackendPhase.ROUTES, routes_result, [])
             
             # CRITICAL: Validate domain match after routes phase
             # This catches domain drift where routes don't match the project domain
@@ -1009,6 +1176,10 @@ class BackendPhaseExecutor:
         
         # Phase 4: CONTROLLERS (depends on MODELS and ROUTES)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.CONTROLLERS]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.CONTROLLERS)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.CONTROLLERS, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Request Handler Controllers")
@@ -1016,8 +1187,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             controllers_result = self._execute_phase(BackendPhase.CONTROLLERS, phase_context)
+            controllers_result = self._refresh_phase_result_from_disk(BackendPhase.CONTROLLERS, controllers_result)
             phase_context["controllers_result"] = controllers_result
             self._validate_phase_or_raise(BackendPhase.CONTROLLERS, controllers_result, phase_context)
+            self._record_phase_review(BackendPhase.CONTROLLERS, controllers_result, [])
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Request Handler Controllers", len(controllers_result.get('materialized_files', [])))
@@ -1037,6 +1210,10 @@ class BackendPhaseExecutor:
         # Phase 5: SERVICES (CRITICAL - depends on CONTROLLERS to know what services are needed!)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.SERVICES]['name']} ===")
         print(f"[BACKEND] CRITICAL: Generating services that controllers depend on...")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.SERVICES)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.SERVICES, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Business Logic Services")
@@ -1044,8 +1221,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             services_result = self._execute_phase(BackendPhase.SERVICES, phase_context)
+            services_result = self._refresh_phase_result_from_disk(BackendPhase.SERVICES, services_result)
             phase_context["services_result"] = services_result
             self._validate_phase_or_raise(BackendPhase.SERVICES, services_result, phase_context)
+            self._record_phase_review(BackendPhase.SERVICES, services_result, [])
             
             # Validate that services match controller dependencies
             if services_result.get("success"):
@@ -1069,6 +1248,10 @@ class BackendPhaseExecutor:
         
         # Phase 6: MIDDLEWARE (depends on ROUTES)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.MIDDLEWARE]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.MIDDLEWARE)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.MIDDLEWARE, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Middleware & Interceptors")
@@ -1076,8 +1259,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             middleware_result = self._execute_phase(BackendPhase.MIDDLEWARE, phase_context)
+            middleware_result = self._refresh_phase_result_from_disk(BackendPhase.MIDDLEWARE, middleware_result)
             phase_context["middleware_result"] = middleware_result
             self._validate_phase_or_raise(BackendPhase.MIDDLEWARE, middleware_result, phase_context)
+            self._record_phase_review(BackendPhase.MIDDLEWARE, middleware_result, [])
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Middleware & Interceptors", len(middleware_result.get('materialized_files', [])))
@@ -1096,6 +1281,10 @@ class BackendPhaseExecutor:
         
         # Phase 7: SECURITY (depends on MODELS and MIDDLEWARE)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.SECURITY]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.SECURITY)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.SECURITY, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "Security Layer")
@@ -1103,8 +1292,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             security_result = self._execute_phase(BackendPhase.SECURITY, phase_context)
+            security_result = self._refresh_phase_result_from_disk(BackendPhase.SECURITY, security_result)
             phase_context["security_result"] = security_result
             self._validate_phase_or_raise(BackendPhase.SECURITY, security_result, phase_context)
+            self._record_phase_review(BackendPhase.SECURITY, security_result, [])
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "Security Layer", len(security_result.get('materialized_files', [])))
@@ -1123,6 +1314,10 @@ class BackendPhaseExecutor:
         
         # Phase 8: INTEGRATION (depends on all previous phases)
         print(f"\n[BACKEND] === Backend Phase: {BACKEND_PHASES_CONFIG[BackendPhase.INTEGRATION]['name']} ===")
+        phase_context["_phase_progress_callback"] = progress_callback
+        phase_context["_active_phase_index"] = ordered_phases.index(BackendPhase.INTEGRATION)
+        phase_context["_active_phase_count"] = len(ordered_phases)
+        self._record_phase_plan(BackendPhase.INTEGRATION, phase_context)
         if self.tracker:
             try:
                 self.tracker.start_phase("backend", "API Integration Layer")
@@ -1130,8 +1325,10 @@ class BackendPhaseExecutor:
                 pass
         try:
             integration_result = self._execute_phase(BackendPhase.INTEGRATION, phase_context)
+            integration_result = self._refresh_phase_result_from_disk(BackendPhase.INTEGRATION, integration_result)
             phase_context["integration_result"] = integration_result
             self._validate_phase_or_raise(BackendPhase.INTEGRATION, integration_result, phase_context)
+            self._record_phase_review(BackendPhase.INTEGRATION, integration_result, [])
             if self.tracker:
                 try:
                     self.tracker.end_phase("backend", "API Integration Layer", len(integration_result.get('materialized_files', [])))
@@ -1288,6 +1485,132 @@ class BackendPhaseExecutor:
         phase: BackendPhase,
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
+        """Execute a backend phase across explicit TODO batches."""
+        batch_size = self.config.get("system", {}).get("backend_todo_batch_size", 5)
+        batch_contexts = self._build_phase_todo_batch_contexts(phase, context, batch_size=batch_size)
+
+        materialized_files: List[str] = []
+        files: Dict[str, str] = {}
+        total_content_length = 0
+        generation_modes: List[str] = []
+        iteration_reports: List[Dict[str, Any]] = []
+        max_iterations = self.config.get("system", {}).get("backend_phase_iteration_limit", 2)
+
+        for batch_index, batch_context in enumerate(batch_contexts, start=1):
+            merged_context = dict(context)
+            merged_context.update(batch_context)
+            pending_items = list(batch_context.get("todo_items", []))
+            iteration_feedback = ""
+
+            for iteration in range(1, max_iterations + 1):
+                iteration_context = dict(merged_context)
+                iteration_context["phase_iteration"] = {
+                    "current": iteration,
+                    "max": max_iterations,
+                }
+                if pending_items:
+                    iteration_context["todo_items"] = pending_items
+                    iteration_context.update(rebuild_todo_batch_payload(batch_context, pending_items))
+                if iteration_feedback:
+                    iteration_context["iteration_feedback"] = iteration_feedback
+
+                inspection = self._build_phase_repo_inspection(phase, iteration_context)
+                iteration_context["repo_inspection"] = inspection
+
+                self._emit_batch_progress(
+                    phase,
+                    iteration_context,
+                    batch_index=batch_index,
+                    batch_count=len(batch_contexts),
+                    stage="started",
+                )
+                if len(batch_contexts) > 1:
+                    print(f"[BACKEND] {phase.value}: executing TODO batch {batch_index}/{len(batch_contexts)}")
+                print(
+                    f"[BACKEND] {phase.value}: inspect -> choose targets -> patch "
+                    f"(iteration {iteration}/{max_iterations})"
+                )
+                if pending_items:
+                    print(
+                        f"[BACKEND] {phase.value}: chosen targets -> "
+                        f"{', '.join(item['file_path'] for item in pending_items[:5])}"
+                    )
+                inspected_files = inspection.get("inspected_files", [])
+                if inspected_files:
+                    print(
+                        f"[BACKEND] Repo-aware preflight for {phase.value}: "
+                        f"inspected {len(inspected_files)} files -> {', '.join(inspected_files[:4])}"
+                    )
+
+                before_state = inspect_todo_targets(self.project_root, pending_items)
+                batch_result = self._execute_phase_batch(phase, iteration_context)
+                materialized_files.extend(batch_result.get("materialized_files", []))
+                files.update(batch_result.get("files", {}))
+                total_content_length += batch_result.get("content_length", 0)
+                if batch_result.get("generation_mode"):
+                    generation_modes.append(batch_result["generation_mode"])
+
+                validation = evaluate_todo_progress(
+                    self.project_root,
+                    pending_items,
+                    batch_result.get("materialized_files", []),
+                    before_state,
+                )
+                validation["iteration"] = iteration
+                validation["batch_index"] = batch_index
+                iteration_reports.append(validation)
+                print(f"[BACKEND] {phase.value}: validate -> {validation['summary']}")
+
+                self._emit_batch_progress(
+                    phase,
+                    iteration_context,
+                    batch_index=batch_index,
+                    batch_count=len(batch_contexts),
+                    stage="completed",
+                )
+
+                if validation["complete"] or not pending_items:
+                    break
+
+                if iteration < max_iterations:
+                    pending_items = validation.get("remaining_items", []) or pending_items
+                    iteration_feedback = build_iteration_feedback(
+                        iteration=iteration,
+                        max_iterations=max_iterations,
+                        validation=validation,
+                    )
+                    print(
+                        f"[BACKEND] {phase.value}: re-read -> continue with "
+                        f"{len(pending_items)} remaining targets"
+                    )
+                    continue
+
+                if validation["stalled"]:
+                    print(
+                        f"[BACKEND] {phase.value}: max iterations reached with no target patches; "
+                        "keeping latest result."
+                    )
+                break
+
+        unique_materialized = list(dict.fromkeys(materialized_files))
+        optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE, BackendPhase.SECURITY}
+        phase_success = bool(unique_materialized) or phase in optional_phases
+        return {
+            "success": phase_success,
+            "content_length": total_content_length,
+            "materialized_files": unique_materialized,
+            "files": files,
+            "phase": phase.value,
+            "generation_mode": ",".join(dict.fromkeys(generation_modes)) if generation_modes else None,
+            "iteration_reports": iteration_reports,
+            "error": None if phase_success else "No files were generated from AI response",
+        }
+
+    def _execute_phase_batch(
+        self,
+        phase: BackendPhase,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
         """Execute a single backend generation phase.
 
         Tries tool-based generation first (direct file writes via tool calls).
@@ -1331,7 +1654,7 @@ class BackendPhaseExecutor:
         if use_tools:
             result = self._execute_phase_with_tools(
                 phase, system_prompt, user_message, model, provider,
-                phase_config, effective_temperature, phase_agent_name
+                phase_config, effective_temperature, phase_agent_name, context
             )
             if result is not None:
                 return result
@@ -1374,14 +1697,7 @@ class BackendPhaseExecutor:
         materialized_files = verified_files
 
         # Read generated file contents for inter-phase context passing
-        files_content = {}
-        for file_path in materialized_files:
-            try:
-                full_path = self.project_root / file_path
-                if full_path.exists():
-                    files_content[file_path] = full_path.read_text(encoding='utf-8')
-            except Exception as e:
-                print(f"[BACKEND] Warning: Could not read {file_path}: {e}")
+        files_content = self._read_project_files(materialized_files)
 
         # FIX 5: Determine success based on files generated
         # Some phases are "optional" and can succeed with 0 files
@@ -1410,7 +1726,8 @@ class BackendPhaseExecutor:
         provider: str,
         phase_config: Dict[str, Any],
         temperature: float,
-        phase_agent_name: str
+        phase_agent_name: str,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Execute a backend phase using tool-based generation (direct file writes).
@@ -1424,7 +1741,7 @@ class BackendPhaseExecutor:
         handler = ToolHandler(
             project_root=self.project_root,
             path_normalizer=normalizer,
-            generation_tracker=self.tracker
+            generation_tracker=self.tracker,
         )
 
         print(f"[BACKEND] Attempting tool-based generation for {phase.value}...")
@@ -1447,25 +1764,22 @@ class BackendPhaseExecutor:
                 return None
             raise
 
-        files_written = response.get('files_written', [])
-        print(f"[BACKEND] Tool-based generation: {len(files_written)} files written for {phase.value}")
+        touched_files = response.get('touched_files') or response.get('files_written', [])
+        print(
+            f"[BACKEND] Tool-based generation: {len(touched_files)} touched files "
+            f"for {phase.value} (written={len(response.get('files_written', []))}, "
+            f"patched={len(response.get('files_patched', []))}, read={len(response.get('files_read', []))})"
+        )
 
         # Track materialized files
-        for fp in files_written:
+        for fp in touched_files:
             self.all_materialized_files.add(fp)
 
         # Read generated file contents for inter-phase context passing
-        files_content = {}
-        for file_path in files_written:
-            try:
-                full_path = self.project_root / file_path
-                if full_path.exists():
-                    files_content[file_path] = full_path.read_text(encoding='utf-8')
-            except Exception as e:
-                print(f"[BACKEND] Warning: Could not read {file_path}: {e}")
+        files_content = self._read_project_files(touched_files)
 
         optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE, BackendPhase.SECURITY}
-        phase_success = len(files_written) > 0 or phase in optional_phases
+        phase_success = len(touched_files) > 0 or phase in optional_phases
 
         if not phase_success:
             print(f"[BACKEND] WARNING: Tool-based generation produced 0 files for {phase.value}")
@@ -1475,7 +1789,7 @@ class BackendPhaseExecutor:
         return {
             "success": phase_success,
             "content_length": response.get('usage', {}).get('output_tokens', 0),
-            "materialized_files": files_written,
+            "materialized_files": touched_files,
             "files": files_content,
             "phase": phase.value,
             "error": None if phase_success else "No files generated",
@@ -1487,27 +1801,15 @@ class BackendPhaseExecutor:
         phase: BackendPhase,
         context: Dict[str, Any]
     ) -> str:
-        """Build system prompt for a specific backend phase - uses optimized prompts"""
-        
-        # Try to load optimized prompt file first
-        prompt_file = Path(__file__).parent.parent / "agents" / f"backend_{phase.value}_prompt_optimized.txt"
-        
-        if prompt_file.exists():
-            with open(prompt_file, 'r', encoding='utf-8') as f:
-                return f.read()
-        
-        # Fallback to inline prompts (shortened for performance)
-        base_prompt = """You are a BACKEND CODING AGENT generating code in PHASES.
+        """Build a Codex-style system prompt for a specific backend phase."""
 
-RULES:
-1. Generate COMPLETE code - no placeholders
-2. Every import must have a corresponding file
-3. Follow REST API best practices
-4. Include proper error handling
-
-"""
-        
         phase_prompts = {
+            BackendPhase.PROJECT_SETUP: """
+=== PHASE: BACKEND PROJECT SETUP ===
+Generate the backend foundation: package/config files, app entry points, environment templates,
+and the smallest production-grade scaffold needed by all later phases.
+Do not invent feature modules here unless the setup requires registration stubs.
+""",
             BackendPhase.DATABASE: """
 === PHASE: DATABASE CONFIGURATION & SETUP ===
 Generate: Database connections, ORM configuration, migration setup, data-source files.
@@ -1615,28 +1917,35 @@ class User(BaseModel):
     id: str
     email: str"""
         
-        tech_context = f"""
+        tech_context = (
+            f"Backend Language: {backend_lang}\n"
+            f"Backend Framework: {framework}\n"
+            f"Database: {tech_stack.get('database', 'PostgreSQL')}\n"
+            f"Backend code directory: {backend_dir}\n"
+            f"Models directory: {models_dir}\n"
+            f"File extension: {file_ext}\n"
+            "Do not prefix paths with the project name.\n"
+            f"Reference path format:\n{example_model}"
+        )
+        phase_objective = phase_prompts.get(
+            phase,
+            "Generate the requested backend implementation for this phase without breaking previous phases.",
+        ).strip()
+        repo_snapshot = self._build_phase_workspace_snapshot(phase)
+        repo_intelligence = self._build_phase_repo_intelligence(phase)
+        allowed_roots = [self.backend_subdir]
+        if phase == BackendPhase.INTEGRATION:
+            allowed_roots.extend(["frontend", "shared-types"])
 
-=== TECHNOLOGY STACK ===
-Backend Language: {backend_lang}
-Backend Framework: {framework}
-Database: {tech_stack.get('database', 'PostgreSQL')}
-
-=== OUTPUT DIRECTORY STRUCTURE ===
-Backend code directory: {backend_dir}
-Models directory: {models_dir}
-File extension: {file_ext}
-
-IMPORTANT: 
-1. DO NOT include the project name in file paths (e.g., use "backend/src/..." not "my-project/backend/src/...")
-2. Place files in the correct directories based on the framework
-3. Use the correct file extension ({file_ext})
-
-Example file path format:
-{example_model}
-"""
-        
-        return base_prompt + phase_prompts.get(phase, "") + tech_context
+        return build_agent_operating_contract(
+            surface="backend",
+            phase_name=phase.value,
+            allowed_roots=allowed_roots,
+            phase_objective=phase_objective,
+            tech_summary=tech_context,
+            repo_intelligence=repo_intelligence,
+            repo_snapshot=repo_snapshot,
+        )
     
     def _build_phase_task(
         self,
@@ -1657,6 +1966,61 @@ Example file path format:
             task += f"=== PROJECT DOMAIN (CRITICAL - READ THIS FIRST) ===\n"
             task += f"{project_description[:500]}\n\n"
             task += "IMPORTANT: You MUST generate code for THIS domain, NOT a generic e-commerce or other domain!\n\n"
+
+        contract_context = self._build_contract_context()
+        if contract_context:
+            task += contract_context
+
+        phase_iteration = context.get("phase_iteration", {})
+        if phase_iteration:
+            task += (
+                "=== PHASE ITERATION MODE ===\n"
+                "Follow this loop strictly: inspect -> choose targets -> patch -> validate -> re-read -> continue.\n"
+                f"Current iteration: {phase_iteration.get('current', 1)}/{phase_iteration.get('max', 1)}\n\n"
+            )
+
+        repo_intelligence = self._build_phase_repo_intelligence(phase)
+        if repo_intelligence:
+            task += repo_intelligence + "\n"
+
+        repo_inspection = context.get("repo_inspection") or self._build_phase_repo_inspection(phase, context)
+        inspection_text = repo_inspection.get("inspection_text", "")
+        if inspection_text:
+            task += inspection_text + "\n"
+
+        todo_items = context.get("todo_items", [])
+        if todo_items:
+            task += "=== CURRENT EDIT TARGETS ===\n"
+            task += format_todo_targets(todo_items) + "\n\n"
+
+        iteration_feedback = context.get("iteration_feedback", "")
+        if iteration_feedback:
+            task += iteration_feedback.strip() + "\n\n"
+
+        workspace_snapshot = self._build_phase_workspace_snapshot(phase)
+        if workspace_snapshot:
+            task += (
+                "=== LIVE BACKEND WORKSPACE ===\n"
+                f"{workspace_snapshot}\n\n"
+                "=== EXECUTION DISCIPLINE ===\n"
+                "1. Reuse existing modules, DTOs, entities, and config when they already fit the phase.\n"
+                "2. If you add imports or registrations, update the corresponding module/index/app wiring in the same response.\n"
+                "3. Do not create duplicate backend structures or alternate framework layouts.\n"
+                "4. Stay inside backend-owned files unless this is the integration phase.\n\n"
+            )
+        task += self._build_phase_execution_brief(phase, context)
+        current_phase_todo_batch = context.get("current_phase_todo_batch", "")
+        current_phase_todo = context.get("current_phase_todo", "")
+        if current_phase_todo_batch or current_phase_todo:
+            task += "=== PHASE TODO BATCH ===\n"
+            if current_phase_todo_batch:
+                task += f"{current_phase_todo_batch}\n"
+            if current_phase_todo:
+                task += f"{current_phase_todo}\n\n"
+            task += (
+                "Complete every TODO item in this batch before moving on. "
+                "Do not skip listed targets or create alternate file paths for them.\n\n"
+            )
         
         # Get tech stack for proper file paths
         tech_stack = context.get('tech_stack', {})
@@ -2044,6 +2408,299 @@ export interface User {{
 """
         
         return task
+
+    def _build_phase_workspace_snapshot(self, phase: BackendPhase) -> str:
+        """Summarize the relevant live workspace for a backend phase."""
+        roots = [self.backend_subdir]
+        if phase == BackendPhase.INTEGRATION:
+            roots.extend(["frontend", "shared-types"])
+        return build_workspace_snapshot(self.project_root, roots)
+
+    def _build_phase_repo_intelligence(self, phase: BackendPhase) -> str:
+        """Build a repo-wide intelligence dossier for a backend phase."""
+        roots = [self.backend_subdir]
+        if (self.project_root / "frontend").exists():
+            roots.append("frontend")
+        if (self.project_root / "shared-types").exists() or phase == BackendPhase.INTEGRATION:
+            roots.append("shared-types")
+
+        preferred_files = [
+            f"{self.backend_subdir}/package.json",
+            f"{self.backend_subdir}/tsconfig.json",
+            f"{self.backend_subdir}/src/main.ts",
+            f"{self.backend_subdir}/src/app.module.ts",
+            f"{self.backend_subdir}/src/data-source.ts",
+            f"{self.backend_subdir}/src/auth/auth.module.ts",
+            f"{self.backend_subdir}/src/auth/auth.service.ts",
+            "frontend/package.json",
+            "frontend/src/lib/api.ts",
+            "frontend/src/lib/api-client.ts",
+            "frontend/src/hooks/useAuth.ts",
+            "shared-types/src/index.ts",
+            "shared-types/index.ts",
+        ]
+
+        if phase in {
+            BackendPhase.ROUTES,
+            BackendPhase.CONTROLLERS,
+            BackendPhase.SERVICES,
+            BackendPhase.INTEGRATION,
+        }:
+            preferred_files.extend(
+                [
+                    f"{self.backend_subdir}/src/modules/tasks/tasks.controller.ts",
+                    f"{self.backend_subdir}/src/modules/tasks/tasks.service.ts",
+                    f"{self.backend_subdir}/src/modules/tasks/entities/task.entity.ts",
+                ]
+            )
+
+        return build_repo_intelligence(
+            self.project_root,
+            focus_roots=roots,
+            preferred_files=preferred_files,
+        )
+
+    def _build_phase_repo_inspection(self, phase: BackendPhase, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Inspect concrete repo files before generating a backend batch."""
+        roots = [self.backend_subdir]
+        if (self.project_root / "frontend").exists():
+            roots.append("frontend")
+        if (self.project_root / "shared-types").exists() or phase == BackendPhase.INTEGRATION:
+            roots.append("shared-types")
+
+        preferred_files = [
+            f"{self.backend_subdir}/package.json",
+            f"{self.backend_subdir}/src/main.ts",
+            f"{self.backend_subdir}/src/app.module.ts",
+            f"{self.backend_subdir}/src/data-source.ts",
+            f"{self.backend_subdir}/src/auth/auth.module.ts",
+            f"{self.backend_subdir}/src/auth/auth.service.ts",
+            "frontend/src/lib/api.ts",
+            "frontend/src/lib/api-client.ts",
+            "frontend/src/hooks/useAuth.ts",
+            "shared-types/src/index.ts",
+            "shared-types/index.ts",
+        ]
+
+        if phase in {
+            BackendPhase.ROUTES,
+            BackendPhase.CONTROLLERS,
+            BackendPhase.SERVICES,
+            BackendPhase.INTEGRATION,
+        }:
+            preferred_files.extend(
+                [
+                    f"{self.backend_subdir}/src/modules/tasks/tasks.controller.ts",
+                    f"{self.backend_subdir}/src/modules/tasks/tasks.service.ts",
+                    f"{self.backend_subdir}/src/modules/tasks/entities/task.entity.ts",
+                ]
+            )
+
+        return inspect_repository_files(
+            self.project_root,
+            focus_roots=roots,
+            preferred_files=preferred_files,
+        )
+
+    def _build_phase_execution_brief(
+        self,
+        phase: BackendPhase,
+        context: Dict[str, Any],
+    ) -> str:
+        """Build a concise execution plan with preferred edit targets."""
+        return build_backend_execution_brief(
+            self.project_root,
+            self.backend_subdir,
+            phase.value,
+            context,
+        )
+
+    def _build_phase_todo_batch_contexts(
+        self,
+        phase: BackendPhase,
+        context: Dict[str, Any],
+        *,
+        batch_size: int,
+    ) -> List[Dict[str, Any]]:
+        """Build explicit TODO batches for the current backend phase."""
+        return build_backend_phase_todo_batches(
+            self.project_root,
+            self.backend_subdir,
+            phase.value,
+            context,
+            batch_size=batch_size,
+        )
+
+    def _record_phase_plan(self, phase: BackendPhase, context: Dict[str, Any]) -> None:
+        """Persist the plan artifact for a backend phase."""
+        payload = {
+            "phase": phase.value,
+            "phase_name": BACKEND_PHASES_CONFIG[phase]["name"],
+            "execution_brief": self._build_phase_execution_brief(phase, context).strip(),
+            "repo_intelligence": self._build_phase_repo_intelligence(phase).strip(),
+            "repo_inspection": self._build_phase_repo_inspection(phase, context),
+            "workspace_snapshot": self._build_phase_workspace_snapshot(phase).strip(),
+            "todo_batches": self._build_phase_todo_batch_contexts(
+                phase,
+                context,
+                batch_size=self.config.get("system", {}).get("backend_todo_batch_size", 5),
+            ),
+        }
+        write_phase_dossier(
+            self.artifact_manager,
+            surface="backend",
+            phase_name=phase.value,
+            kind="plan",
+            payload=payload,
+        )
+
+    def _emit_batch_progress(
+        self,
+        phase: BackendPhase,
+        context: Dict[str, Any],
+        *,
+        batch_index: int,
+        batch_count: int,
+        stage: str,
+    ) -> None:
+        """Emit workflow progress events for TODO-batch execution."""
+        callback = context.get("_phase_progress_callback")
+        if not callback:
+            return
+
+        phase_index = int(context.get("_active_phase_index", 0))
+        phase_count = max(1, int(context.get("_active_phase_count", 1)))
+        batch_ratio = batch_index / max(1, batch_count)
+        overall_progress = ((phase_index + batch_ratio) / phase_count) * 100
+        batch_label = context.get(
+            "current_phase_todo_batch",
+            f"TODO batch {batch_index}/{batch_count} containing 0 files",
+        )
+        callback(
+            "backend_coding",
+            round(overall_progress, 2),
+            f"Backend {phase.value}: {batch_label} {stage}",
+        )
+
+    def _record_phase_review(
+        self,
+        phase: BackendPhase,
+        result: Dict[str, Any],
+        validation_errors: List[str],
+    ) -> None:
+        """Persist the review artifact for a backend phase."""
+        payload = {
+            "phase": phase.value,
+            "phase_name": BACKEND_PHASES_CONFIG[phase]["name"],
+            "success": result.get("success", False) and not validation_errors,
+            "files_generated": len(result.get("materialized_files", [])),
+            "materialized_files": result.get("materialized_files", []),
+            "validation_errors": validation_errors,
+        }
+        write_phase_dossier(
+            self.artifact_manager,
+            surface="backend",
+            phase_name=phase.value,
+            kind="review",
+            payload=payload,
+        )
+
+    def _record_phase_repair(
+        self,
+        phase: BackendPhase,
+        errors: List[str],
+        context: Dict[str, Any],
+    ) -> None:
+        """Persist the repair artifact for a backend phase."""
+        payload = {
+            "phase": phase.value,
+            "phase_name": BACKEND_PHASES_CONFIG[phase]["name"],
+            "errors": errors,
+            "execution_brief": self._build_phase_execution_brief(phase, context).strip(),
+            "repo_intelligence": self._build_phase_repo_intelligence(phase).strip(),
+            "repo_inspection": self._build_phase_repo_inspection(phase, context),
+            "workspace_snapshot": self._build_phase_workspace_snapshot(phase).strip(),
+        }
+        write_phase_dossier(
+            self.artifact_manager,
+            surface="backend",
+            phase_name=phase.value,
+            kind="repair",
+            payload=payload,
+        )
+
+    def _refresh_phase_result_from_disk(
+        self,
+        phase: BackendPhase,
+        result: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Refresh phase result after recovery so downstream phases see repaired files."""
+        disk_files = self._collect_phase_files_from_disk(phase)
+        merged = sorted(set(result.get("materialized_files", [])) | set(disk_files))
+        optional_phases = {BackendPhase.MIDDLEWARE, BackendPhase.PROJECT_SETUP, BackendPhase.DATABASE, BackendPhase.SECURITY}
+        success = result.get("success", False) or bool(merged) or phase in optional_phases
+        refreshed = dict(result)
+        refreshed["materialized_files"] = merged
+        refreshed["files"] = self._read_project_files(merged)
+        refreshed["success"] = success
+        return refreshed
+
+    def _collect_phase_files_from_disk(self, phase: BackendPhase) -> List[str]:
+        """Collect canonical files from disk for a backend phase."""
+        pattern_map = {
+            BackendPhase.PROJECT_SETUP: [
+                f"{self.backend_subdir}/package.json",
+                f"{self.backend_subdir}/tsconfig*.json",
+                f"{self.backend_subdir}/src/main.*",
+                f"{self.backend_subdir}/src/app.module.*",
+            ],
+            BackendPhase.DATABASE: [
+                f"{self.backend_subdir}/src/**/*data-source*",
+                f"{self.backend_subdir}/src/**/*database*",
+            ],
+            BackendPhase.MODELS: [
+                f"{self.backend_subdir}/src/modules/**/*.entity.ts",
+                f"{self.backend_subdir}/src/modules/**/*.dto.ts",
+                f"{self.backend_subdir}/models/**/*.py",
+            ],
+            BackendPhase.ROUTES: [
+                f"{self.backend_subdir}/src/modules/**/*controller.ts",
+                f"{self.backend_subdir}/src/modules/**/*routes.ts",
+            ],
+            BackendPhase.CONTROLLERS: [
+                f"{self.backend_subdir}/src/modules/**/*controller.ts",
+            ],
+            BackendPhase.SERVICES: [
+                f"{self.backend_subdir}/src/modules/**/*service.ts",
+                f"{self.backend_subdir}/src/modules/**/*repository.ts",
+            ],
+            BackendPhase.MIDDLEWARE: [
+                f"{self.backend_subdir}/src/common/**/*",
+                f"{self.backend_subdir}/src/auth/**/*",
+            ],
+            BackendPhase.SECURITY: [
+                f"{self.backend_subdir}/src/auth/**/*",
+                f"{self.backend_subdir}/src/common/guards/**/*",
+            ],
+            BackendPhase.INTEGRATION: [
+                f"{self.backend_subdir}/src/**/*",
+                "frontend/src/lib/**/*",
+                "frontend/src/hooks/**/*",
+                "shared-types/**/*",
+            ],
+        }
+        collected: List[str] = []
+        seen = set()
+        for pattern in pattern_map.get(phase, []):
+            for path in sorted(self.project_root.glob(pattern)):
+                if path.is_dir():
+                    continue
+                normalized = path.relative_to(self.project_root).as_posix()
+                if normalized in seen:
+                    continue
+                seen.add(normalized)
+                collected.append(normalized)
+        return collected
     
     def _build_backend_prompt(self) -> str:
         """Build system prompt for single-phase backend coding"""
@@ -2087,6 +2744,12 @@ Generate all backend code and required manifests.
         Supports all known AI output formats and includes validation/diagnostics.
         """
         import re
+
+        def looks_like_file_path(path: str) -> bool:
+            normalized = path.strip().replace('\\', '/')
+            if not re.fullmatch(FILE_PATH_PATTERN, normalized):
+                return False
+            return all(segment not in {'.', '..'} for segment in normalized.split('/') if segment)
         
         materialized = []
         
@@ -2109,7 +2772,7 @@ Generate all backend code and required manifests.
         
         # Pattern 0: OPERATION: WRITE_FILE FILE: <path> --- CONTENT:
         op_blocks = re.findall(
-            r'```[\t ]*OPERATION:\s*WRITE_FILE\s+FILE:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*---\s*CONTENT:\s*([\s\S]*?)\n```',
+            rf'```[\t ]*OPERATION:\s*WRITE_FILE\s+FILE:\s*({FILE_PATH_PATTERN})\s*---\s*CONTENT:\s*([\s\S]*?)\n```',
             content,
             re.IGNORECASE
         )
@@ -2160,7 +2823,7 @@ Generate all backend code and required manifests.
         # Pattern 0.5: Single-block multi-file format (File: path\n====+\ncode)
         if not materialized:
             multifile_blocks = re.findall(
-                r'File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*\n={2,}\n([\s\S]*?)(?=\n\s*File:\s*[a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10}\s*\n={2,}|\n```|$)',
+                rf'File:\s*({FILE_PATH_PATTERN})\s*\n={{2,}}\n([\s\S]*?)(?=\n\s*File:\s*{FILE_PATH_PATTERN}\s*\n={{2,}}|\n```|$)',
                 content,
                 re.IGNORECASE
             )
@@ -2203,7 +2866,7 @@ Generate all backend code and required manifests.
         # Pattern 1.6: Markdown headers — **File: path**, **`path`**, ### File: path
         if not materialized:
             markdown_blocks = re.findall(
-                r'(?:^|\n)(?:\*{1,2}`?(?:File:\s*)?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,5})`?\*{1,2}|###?\s+(?:File:\s*)?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,5}))\s*:?\s*\n\n?```(?:[\w+-]+)?\n([\s\S]*?)```',
+                rf'(?:^|\n)(?:\*{{1,2}}`?(?:File:\s*)?({FILE_PATH_PATTERN})`?\*{{1,2}}|###?\s+(?:File:\s*)?({FILE_PATH_PATTERN}))\s*:?\s*\n\n?```(?:[\w+-]+)?\n([\s\S]*?)```',
                 content,
                 re.IGNORECASE
             )
@@ -2218,7 +2881,7 @@ Generate all backend code and required manifests.
         # Pattern 1c: File: marker without comment prefix BEFORE code block
         if not materialized:
             bare_blocks = re.findall(
-                r'(?:^|\n)File:\s*([a-zA-Z0-9_\-/\\.]+\.[a-zA-Z]+)\s*\n```(?:[\w+-]+)?\n([\s\S]*?)```',
+                rf'(?:^|\n)File:\s*({FILE_PATH_PATTERN})\s*\n```(?:[\w+-]+)?\n([\s\S]*?)```',
                 content,
                 re.IGNORECASE
             )
@@ -2240,12 +2903,12 @@ Generate all backend code and required manifests.
         # Pattern 6: File path on first line inside code block (no comment prefix)
         if not materialized:
             path_first_line = re.findall(
-                r'```(?:[\w+-]+)?\n([a-zA-Z0-9_\-/\\.]+\.[a-zA-Z]+)\n([\s\S]*?)```',
+                rf'```(?:[\w+-]+)?\n({FILE_PATH_PATTERN})\n([\s\S]*?)```',
                 content
             )
             for path, file_content in path_first_line:
                 path = path.strip()
-                if '/' in path or '\\' in path:  # Only if it looks like a file path
+                if ('/' in path or '\\' in path) and looks_like_file_path(path):
                     _track_and_write(path, file_content)
                     print(f"[BACKEND] Extracted file from path-on-first-line pattern: {path}")
         
@@ -2277,23 +2940,17 @@ Generate all backend code and required manifests.
                 _track_and_write(path, code_content)
                 print(f"[BACKEND] Inferred file path from class: {path}")
         
-        # Pattern 3: JSON files
-        json_pattern = r'```json\n([\s\S]*?)```'
-        json_matches = re.findall(json_pattern, content)
-        for json_content in json_matches:
-            try:
-                import json
-                data = json.loads(json_content)
-                if 'endpoints' in data or 'api' in str(data).lower():
-                    path = ".artifacts/coding/API_CONTRACT.json"
-                elif 'manifest' in str(data).lower():
-                    path = ".artifacts/coding/BACKEND_MANIFEST.json"
-                else:
-                    continue
-                
-                _track_and_write(path, json_content)
-            except json.JSONDecodeError:
-                pass
+        # Pattern 3: JSON artifacts such as API contracts and manifests
+        for data in extract_json_objects(content, validator=lambda item: isinstance(item, dict)):
+            json_content = json.dumps(data, indent=2)
+            if 'endpoints' in data or 'api' in json_content.lower():
+                path = ".artifacts/coding/API_CONTRACT.json"
+            elif 'manifest' in json_content.lower():
+                path = ".artifacts/coding/BACKEND_MANIFEST.json"
+            else:
+                continue
+
+            _track_and_write(path, json_content)
         
         # Validation and diagnostics
         if not materialized:
@@ -2321,7 +2978,8 @@ Generate all backend code and required manifests.
         self,
         phase: BackendPhase,
         result: Dict[str, Any],
-        tech_stack: Dict[str, Any] = None
+        tech_stack: Dict[str, Any] = None,
+        context: Dict[str, Any] = None,
     ) -> List[str]:
         """Validate output of a backend phase"""
         errors = []
@@ -2331,6 +2989,7 @@ Generate all backend code and required manifests.
             return errors
         
         tech_stack = tech_stack or {}
+        context = context or {}
         backend_lang = tech_stack.get('backend_language', 'TypeScript')
         backend_framework = tech_stack.get('backend_framework', 'nestjs')
         is_typescript = backend_lang.lower() in ('typescript', 'ts', 'javascript', 'js')
@@ -2420,19 +3079,27 @@ Generate all backend code and required manifests.
             phase,
             result,
             context.get('tech_stack', {}) if context else None,
+            context,
         )
         if not validation_errors:
             return
 
         print(f"[BACKEND] WARNING: Phase {phase.value} validation issues: {'; '.join(validation_errors)}")
+        self._record_phase_review(phase, result, validation_errors)
+        self._record_phase_repair(phase, validation_errors, context)
         self._recover_phase(phase, validation_errors, context)
+        result = self._refresh_phase_result_from_disk(phase, result)
+        if context is not None:
+            context[f"{phase.value}_result"] = result
 
         validation_errors = self._validate_phase(
             phase,
             result,
             context.get('tech_stack', {}) if context else None,
+            context,
         )
         if validation_errors:
+            self._record_phase_review(phase, result, validation_errors)
             raise WorkflowException(
                 f"Backend {phase.value} phase failed validation after recovery: {'; '.join(validation_errors)}"
             )
@@ -3188,6 +3855,18 @@ def detect_backend_scope(user_prompt: str) -> Dict[str, bool]:
     # ────────────────────────────────────────────────────────────────────────
     needs_backend = False
     needs_database = False
+
+    frontend_only_keywords = [
+        'frontend-only', 'frontend only', 'no backend', 'without backend',
+        'just frontend', 'only frontend', 'static website', 'static site',
+        'html and css',
+    ]
+    if any(keyword in prompt_lower for keyword in frontend_only_keywords):
+        print("[BACKEND] Frontend-only mode: no backend keywords found in prompt.")
+        return {
+            "needs_backend": False,
+            "needs_database": False,
+        }
 
     # Keywords that signal a backend is required
     backend_trigger_keywords = [

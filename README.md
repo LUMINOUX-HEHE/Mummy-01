@@ -28,7 +28,7 @@ MUMMY (Multi-Agent Autonomous Software Factory) is an AI-powered software genera
    - [README Generator Agent](#14-readme-generator-agent)
 5. [Workflow State Machine](#workflow-state-machine)
 6. [Core Infrastructure Modules](#core-infrastructure-modules)
-   - [Workflow Engine (V2)](#workflow-engine-v2)
+   - [Workflow Engine V3](#workflow-engine-v3)
    - [AI Interface Layer](#ai-interface-layer)
    - [Provider Intelligence System](#provider-intelligence-system)
    - [Skills Manager](#skills-manager)
@@ -43,26 +43,44 @@ MUMMY (Multi-Agent Autonomous Software Factory) is an AI-powered software genera
    - [Streaming File Extractor](#streaming-file-extractor)
    - [File Generation Tracker](#file-generation-tracker)
    - [Determinism / Build Hasher](#determinism--build-hasher)
+   - [Codebase Fixer](#codebase-fixer)
+   - [Project Validator](#project-validator)
+   - [Domain Contracts](#domain-contracts)
+   - [Enterprise Feature Matrix](#enterprise-feature-matrix)
+   - [Template Manager](#template-manager)
+   - [Tool Handler](#tool-handler)
+   - [Skill Learning](#skill-learning)
 7. [The Resonance Engine](#the-resonance-engine)
    - [Contextual Intelligence Layer](#phase-1-contextual-intelligence-layer)
    - [Emotional Intent Engine](#phase-2-emotional-intent-engine)
    - [Design Translation System](#phase-3-emotional-to-design-translation-system)
    - [Resonance Scorer](#phase-4-resonance-proxy-scoring-system)
    - [Traceability Logger](#phase-5-deterministic-traceability-logger)
-8. [Multi-Phase Code Generation](#multi-phase-code-generation)
+   - [Feedback Loop](#phase-6-feedback-loop)
+8. [AppSpec Compiler System](#appspec-compiler-system)
+   - [Schema & Validation](#schema--validation)
+   - [Module Pack Registry](#module-pack-registry)
+   - [Compatibility Solver](#compatibility-solver)
+   - [Compiler](#compiler)
+   - [Certification Pipeline](#certification-pipeline)
+   - [Certification Runtime](#certification-runtime)
+9. [Multi-Phase Code Generation](#multi-phase-code-generation)
    - [Frontend Phases (7 Phases)](#frontend-phases-7-phases)
    - [Backend Phases (7 Phases)](#backend-phases-7-phases)
    - [Testing Phases (4 Phases)](#testing-phases-4-phases)
    - [Validation Phases (4 Phases)](#validation-phases-4-phases)
-9. [Workflow & Orchestration Layer](#workflow--orchestration-layer)
-10. [Type System & Result Types](#type-system--result-types)
-11. [Configuration Reference](#configuration-reference)
-12. [CLI Interface](#cli-interface)
-13. [Artifact Directory Structure](#artifact-directory-structure)
-14. [Technology Support](#technology-support)
-15. [Installation & Setup](#installation--setup)
-16. [Usage Examples](#usage-examples)
-17. [Project Structure](#project-structure)
+10. [Plugin System](#plugin-system)
+11. [GitHub Integration](#github-integration)
+12. [Testing Infrastructure](#testing-infrastructure)
+13. [Workflow & Orchestration Layer](#workflow--orchestration-layer)
+14. [Type System & Result Types](#type-system--result-types)
+15. [Configuration Reference](#configuration-reference)
+16. [CLI Interface](#cli-interface)
+17. [Artifact Directory Structure](#artifact-directory-structure)
+18. [Technology Support](#technology-support)
+19. [Installation & Setup](#installation--setup)
+20. [Usage Examples](#usage-examples)
+21. [Project Structure](#project-structure)
 
 ---
 
@@ -81,6 +99,9 @@ MUMMY solves the hardest problem in AI-assisted software development: **coherenc
 - ⚡ Parallel execution — frontend & backend generated simultaneously
 - ✅ Progressive validation gates at every phase transition
 - 🔑 Multi-provider AI routing (NVIDIA, Anthropic, OpenAI, OpenRouter)
+- 📦 AppSpec Compiler — certified module packs for enterprise applications
+- 🔌 Plugin System — extensible architecture with MCP integration
+- 🐙 GitHub Integration — native GitHub Actions and MummyAction support
 
 ---
 
@@ -95,16 +116,19 @@ MUMMY solves the hardest problem in AI-assisted software development: **coherenc
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                     CLI INTERFACE (cli.py)                           │
-│          Rich terminal output · Command history · Validation         │
+│          Rich terminal output · Command history · Validation        │
 └───────────────────────────────┬─────────────────────────────────────┘
                                 │
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                  WORKFLOW ORCHESTRATOR                               │
+│                  WORKFLOW ORCHESTRATOR V3                            │
 │  ┌─────────────┐   ┌──────────────────┐   ┌──────────────────────┐  │
 │  │ State       │   │  Checkpoint /    │   │  Parallel Executor   │  │
 │  │ Machine     │◄──│  Recovery System │   │  (Frontend+Backend)  │  │
 │  └─────────────┘   └──────────────────┘   └──────────────────────┘  │
+│  ┌─────────────────────────────────────────────────────────────────┐  │
+│  │ Phase Executor · Phase Dossier · Iteration Control             │  │
+│  └─────────────────────────────────────────────────────────────────┘  │
 └────────┬──────────────────┬──────────────────────┬──────────────────┘
          │                  │                       │
          ▼                  ▼                       ▼
@@ -117,7 +141,7 @@ MUMMY solves the hardest problem in AI-assisted software development: **coherenc
 ┌─────────────────────────────────────────────────────────────────────┐
 │                       AGENT PIPELINE                                 │
 │                                                                      │
-│  [Requirement Analyst] → [Competitive Researcher] → [Planner]       │
+│  [Requirement Analyst] → [Competitive Researcher] → [Planner]     │
 │       → [Architecture] → [Design Research]                          │
 │       → ┌─[Frontend Coding (7 phases)]──────────────────────┐       │
 │         │  Project Setup → Architecture → UI Components      │       │
@@ -140,6 +164,33 @@ MUMMY solves the hardest problem in AI-assisted software development: **coherenc
                             │
                             ▼
 ┌─────────────────────────────────────────────────────────────────────┐
+│                       APPSPEC SYSTEM                                 │
+│  ┌──────────────┐  ┌────────────────┐  ┌────────────────────────┐  │
+│  │ Schema       │  │ Module Pack    │  │ Certification          │  │
+│  │ Validation   │  │ Registry       │  │ Pipeline               │  │
+│  └──────────────┘  └────────────────┘  └────────────────────────┘  │
+└───────────────────────────┬─────────────────────────────────────────┘
+                            │
+                            ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                       PLUGIN SYSTEM                                  │
+│  ┌──────────────┐  ┌────────────────┐  ┌────────────────────────┐  │
+│  │ Plugin       │  │ MCP            │  │ Domain                 │  │
+│  │ Manager      │  │ Integration    │  │ Plugins                │  │
+│  └──────────────┘  └────────────────┘  └────────────────────────┘  │
+└───────────────────────────┬─────────────────────────────────────────┘
+                            │
+                            ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                       GITHUB INTEGRATION                             │
+│  ┌──────────────┐  ┌────────────────┐  ┌────────────────────────┐  │
+│  │ GitHub       │  │ MummyAction   │  │ Actions                │  │
+│  │ Integration  │  │                │  │ Templates              │  │
+│  └──────────────┘  └────────────────┘  └────────────────────────┘  │
+└───────────────────────────┬─────────────────────────────────────────┘
+                            │
+                            ▼
+┌─────────────────────────────────────────────────────────────────────┐
 │                     GENERATED PROJECT                                │
 │        Complete codebase, tests, README, .gitignore, configs         │
 └─────────────────────────────────────────────────────────────────────┘
@@ -152,16 +203,14 @@ MUMMY solves the hardest problem in AI-assisted software development: **coherenc
 | Layer | Module | Responsibility |
 |---|---|---|
 | **CLI** | `cli.py` | Rich terminal UI, command parsing, command history |
-| **Orchestration V1** | `workflow_manager.py` | Legacy workflow manager (deprecated → use V2) |
-| **Orchestration V2** | `workflow/orchestrator.py` | Production orchestrator with parallel execution |
-| **State Machine** | `workflow/state_machine.py` | Phase transitions, validation, rollback |
+| **Orchestration V3** | `workflow/orchestrator.py` | Production orchestrator with parallel execution, phase dossier |
+| **State Machine** | `workflow/state_machine.py` | Phase transitions, validation, rollback, phase iteration |
 | **Frontend Phases** | `workflow/frontend_phases.py` | 7-phase frontend generation executor |
 | **Backend Phases** | `workflow/backend_phases.py` | 7-phase backend generation executor |
-| **AI Interface V1** | `ai_interface.py` | Legacy AI abstraction (deprecated) |
 | **AI Interface V2** | `core/ai_interface_v2.py` | Production AI interface with streaming |
 | **Provider Intelligence** | `core/provider_intelligence.py` | Multi-provider health, load balancing, fallbacks |
-| **Skills Manager** | `skills_manager.py` / `core/skills_manager_v2.py` | Dynamic skill loading (700+ skills) |
-| **Artifact Manager** | `artifact_manager.py` / `core/artifact_manager_v2.py` | Artifact CRUD, phase locking |
+| **Skills Manager** | `core/skills_manager_v2.py` | Dynamic skill loading (700+ skills) |
+| **Artifact Manager** | `core/artifact_manager_v2.py` | Artifact CRUD, phase locking |
 | **Contextual Memory** | `core/contextual_memory.py` | Persistent pattern/preference memory |
 | **Knowledge Harvester** | `core/knowledge_harvester.py` | AI-powered pattern extraction from successful builds |
 | **Error Detector** | `core/error_detector.py` | AI-powered failure analysis → memory |
@@ -172,19 +221,155 @@ MUMMY solves the hardest problem in AI-assisted software development: **coherenc
 | **File Extractor** | `core/streaming_file_extractor.py` | Real-time streaming file parsing and disk writes |
 | **File Tracker** | `core/file_generation_tracker.py` | Vibe-coding-style live file display |
 | **Determinism** | `core/determinism.py` | SHA-256 build spec hashing for reproducibility |
-| **Resonance Engine** | `resonance/` | 5-phase emotionally-driven design intelligence |
+| **Codebase Fixer** | `core/codebase_fixer.py` | Comprehensive codebase repair and fix automation |
+| **Project Validator** | `core/project_validator.py` | Full project validation with domain contracts |
+| **Domain Contracts** | `core/domain_contracts.py` | Domain-specific code generation contracts |
+| **Enterprise Feature Matrix** | `core/enterprise_feature_matrix.py` | Enterprise feature definitions and compatibility |
+| **Template Manager** | `core/template_manager.py` | Project starter template management |
+| **Tool Handler** | `core/tool_handler.py` | Dynamic tool execution for agents |
+| **Skill Learning** | `core/skill_learning.py` | Skill learning workflow implementation |
+| **Resonance Engine** | `resonance/` | 6-phase emotionally-driven design intelligence |
+| **AppSpec System** | `core/appspec/` | Certified module pack compiler system |
+| **Plugin System** | `plugins/` | Extensible plugin architecture with MCP |
+| **GitHub Integration** | `github/` | GitHub Actions and MummyAction support |
+| **Testing Infrastructure** | `browser_tester.py`, `enhanced_browser_tester.py`, `intelligent_browser_tester.py` | Browser-based testing agents |
+| **Vision Testing** | `vision_test_agent.py` | Visual UI/UX testing agent |
+| **Exploratory Testing** | `exploratory_test_agent.py` | AI-powered exploratory testing |
 | **Config Validator** | `config_validator.py` | YAML config schema validation |
 | **Type System** | `core/types.py` | Shared enums, Result, WorkflowState, AgentName |
 | **Logging** | `core/logging.py` | Structured logging with categories |
 | **Cache** | `core/cache.py` | In-memory/disk caching for AI responses |
-| **Template Manager** | `core/template_manager.py` | Project starter template management |
-| **Agents (prompts)** | `agents/*.txt` | 37 specialized agent prompt files |
+| **Agents (prompts)** | `agents/*.txt` | 40+ specialized agent prompt files |
 
 ---
 
 ## The Agent Pipeline
 
 MUMMY operates through a sequential pipeline of 14 specialized agents. Each agent is a stateless prompt template backed by a dedicated AI model. Agents communicate exclusively through the **Artifact Manager** — one writes an artifact, the next reads it as input. This isolation prevents hallucination bleed and enables precise rollback.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    THE AGENT PIPELINE - 14 AGENTS                           │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     PLANNING PHASE (Agents 1-5)                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
+    │   [1]    │    │   [2]    │    │   [3]    │    │   [4]    │    │   [5]    │
+    │ REQ      │───►│ COMPET.  │───►│ PLANNER  │───►│  ARCH.   │───►│  DESIGN  │
+    │ ANALYST  │    │ RESEARCH │    │          │    │  AGENT   │    │ RESEARCH │
+    └──────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘
+         │               │               │               │               │
+         ▼               ▼               ▼               ▼               ▼
+    REQUIREMENTS    COMPETITIVE    PROJECT_PLAN   ARCHITECTURE   DESIGN_
+    .md             ANALYSIS.md    (frozen)       .md (frozen)   RESEARCH.md
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     CODING PHASE (Agents 6-7) - Parallel                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+         ┌────────────────────────────────────────────────────────────────┐
+         │                    [6] FRONTEND CODING                        │
+         │                    7 Sub-Phases (Parallel with Backend)      │
+         └────────────────────────────────────────────────────────────────┘
+                                    │
+         ┌──────────────────────────┼──────────────────────────┐
+         ▼                          ▼                          ▼
+    ┌─────────┐               ┌─────────┐               ┌─────────┐
+    │ Phase 1 │               │ Phase 2 │               │ Phase 3 │
+    │ Project │──────────────►│ Arch &  │──────────────►│   UI    │
+    │ Setup   │               │ Routing │               │Components│
+    └─────────┘               └─────────┘               └─────────┘
+         │                                                  │
+         ▼                                                  ▼
+    ┌─────────┐                                       ┌─────────┐
+    │ Phase 4 │                                       │ Phase 5 │
+    │ Layout  │──────────────────────────────────────►│  Pages  │
+    └─────────┘                                       └─────────┘
+         │                                                  │
+         ▼                                                  ▼
+    ┌─────────┐                                       ┌─────────┐
+    │ Phase 6 │                                       │ Phase 7 │
+    │  Auth   │──────────────────────────────────────►│ Styling │
+    │  Pages  │                                       │ & Integr│
+    └─────────┘                                       └─────────┘
+
+    ┌────────────────────────────────────────────────────────────────┐
+    │                    [7] BACKEND CODING                          │
+    │                    7 Sub-Phases (Parallel with Frontend)       │
+    └────────────────────────────────────────────────────────────────┘
+                                    │
+         ┌──────────────────────────┼──────────────────────────┐
+         ▼                          ▼                          ▼
+    ┌─────────┐               ┌─────────┐               ┌─────────┐
+    │ Phase 1 │               │ Phase 2 │               │ Phase 3 │
+    │ Project │──────────────►│ Models  │──────────────►│ Routes  │
+    │ Setup   │               │         │               │         │
+    └─────────┘               └─────────┘               └─────────┘
+         │                                                  │
+         ▼                                                  ▼
+    ┌─────────┐                                       ┌─────────┐
+    │ Phase 4 │                                       │ Phase 5 │
+    │Ctrlrlrs │──────────────────────────────────────►│Services │
+    └─────────┘                                       └─────────┘
+         │                                                  │
+         ▼                                                  ▼
+    ┌─────────┐                                       ┌─────────┐
+    │ Phase 6 │                                       │ Phase 7 │
+    │Midwlre │───────────────────────────────────────►│Integr.  │
+    └─────────┘                                       └─────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     VALIDATION PHASE (Agents 8-14)                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
+    │   [8]    │    │   [9]    │    │  [10]    │    │  [11]    │    │  [12]    │
+    │   CODE   │───►│ TESTING  │───►│   BUG    │───►│   FIX    │───►│  FIXER   │
+    │VALIDATOR │    │  AGENT   │    │ ANALYSIS │    │ PLANNER  │    │  AGENT   │
+    └──────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘
+         │               │               │               │               │
+         ▼               ▼               ▼               ▼               ▼
+    VALIDATION    TEST_REPORT   BUG_ANALYSIS   FIX_PLAN    FIXED_CODE
+    _REPORT.md    (errors)      .md            .md
+
+         │                                                                 │
+         │            ┌─────────────────────────────────────────────┐    │
+         │            │         SELF-HEALING LOOP (up to 5x)        │    │
+         │            │                                                │    │
+         └───────────►│  [10]→[11]→[12]→[9]→[10]→...               │◄───┘
+                      └─────────────────────────────────────────────┘
+                                    │
+                                    ▼
+                         ┌──────────────────────┐
+                         │   [13] VERIFIER      │
+                         │   [14] README GEN    │
+                         └──────────────────────┘
+                                    │
+                                    ▼
+                         ┌──────────────────────┐
+                         │    COMPLETE          │
+                         │    PROJECT           │
+                         └──────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     4-STEP SKILL LEARNING WORKFLOW                         │
+│                     (Every Agent follows this pattern)                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+         ┌─────────┐    ┌─────────┐    ┌─────────┐    ┌─────────┐
+         │  READ   │───►│  PICK   │───►│  LEARN  │───►│ PERFORM │
+         │  TASK   │    │  SKILLS │    │  SKILLS │    │  TASK   │
+         └─────────┘    └─────────┘    └─────────┘    └─────────┘
+              │             │             │             │
+              ▼             ▼             ▼             ▼
+         Read from    Query Skill    Study Skill   Generate
+         Artifact     Manager for    Docs & Best   Output
+         Manager      Relevant       Practices      using
+                      Skills (700+)                 Learned Skills
+```
 
 Every agent follows a universal **4-Step Skill Learning Workflow**:
 1. **READ TASK** — Ingest the assigned artifact from the previous phase
@@ -471,19 +656,6 @@ When generating test code, every `.test.ts` / `.spec.ts` file MUST contain actua
 - Backend tests: Jest (TypeScript/Node) / Pytest (Python)
 - E2E tests: Playwright (`test`, `expect`, `page.goto`, `page.fill`, `page.click`)
 
-**`TEST_REPORT.md` structure produced:**
-
-| Section | Contents |
-|---|---|
-| Project Type Detection | Type, has backend, has frontend, has package.json |
-| Dependency Installation | PASS / FAIL / SKIPPED + errors |
-| Build/Compilation | PASS / FAIL / SKIPPED + build errors |
-| Project Execution | Started PASS/FAIL + runtime errors |
-| Test Results | Tests run / passed / failed counts |
-| ALL ERRORS FOUND | Per-error: Type, File, Line, Message, Stack Trace |
-| Summary | Total counts + `PROCEED TO VERIFICATION` or `START BUG FIX LOOP` |
-| Errors for Fixer | `[File:Line] — error message` list for the Bug Analysis Agent |
-
 ---
 
 ### 10. Bug Analysis Agent
@@ -498,17 +670,12 @@ When generating test code, every `.test.ts` / `.spec.ts` file MUST contain actua
 
 The Bug Analysis Agent reads ALL error output and performs structured root-cause analysis without touching the codebase.
 
-**Bug Categories:**
-| Category | Description |
-|---|---|
-| SYNTAX | Code parsing errors |
-| LOGIC | Incorrect business logic |
-| INTEGRATION | API/database connection failures |
-| DEPENDENCY | Missing or incompatible packages |
-| CONFIGURATION | Environment or config errors |
-| DESIGN | UI/component rendering issues |
-
-The output includes: bug ID, category, severity, affected files, root cause hypothesis, fix complexity estimate, and fix priority ranking.
+**What it produces:**
+- Categorized bug list (syntax, runtime, type, build, test)
+- Root cause analysis for each bug
+- Fix complexity assessment (simple/medium/complex)
+- Prioritized fix order
+- Confidence score for each diagnosis
 
 ---
 
@@ -518,16 +685,17 @@ The output includes: bug ID, category, severity, affected files, root cause hypo
 |---|---|
 | **Prompt file** | `agents/fix_planner_prompt.txt` |
 | **Model** | Configured in `config.yaml` |
-| **Input** | `debugging/BUG_ANALYSIS.md` + `architecture/ARCHITECTURE.md` |
+| **Input** | `debugging/BUG_ANALYSIS.md` |
 | **Output** | `debugging/FIX_PLAN.md` |
-| **Purpose** | Creates surgical fix strategies — determining order, specific files + lines, and validation criteria |
+| **Purpose** | Creates an actionable fix plan mapping each bug to the correct fixer agent |
 
-The Fix Planner bridges the Bug Analyst and the Fixer. It produces actionable fix plans that:
-- Order fixes by severity (build errors first → runtime → test failures)
-- Specify exact file paths and line numbers
-- Ensure fixes don't violate the frozen architecture
-- Define validation criteria to confirm the fix worked
-- Prevent the Fixer from accidentally introducing new bugs
+The Fix Planner synthesizes the bug analysis into an actionable plan.
+
+**Fix plan includes:**
+- Agent routing (which agent handles which bug)
+- Fix order (dependencies between fixes)
+- Rollback strategy for each fix
+- Validation strategy post-fix
 
 ---
 
@@ -537,23 +705,17 @@ The Fix Planner bridges the Bug Analyst and the Fixer. It produces actionable fi
 |---|---|
 | **Prompt file** | `agents/fixer_prompt.txt` |
 | **Model** | Configured in `config.yaml` |
-| **Input** | `debugging/FIX_PLAN.md` + `debugging/ERRORS_FOUND.md` |
-| **Output** | Directly modifies source files with surgical edits |
-| **Purpose** | Applies minimal, precise code fixes without rewriting entire files |
+| **Input** | `debugging/FIX_PLAN.md` + affected files |
+| **Output** | Fixed source files |
+| **Purpose** | Executes the fix plan, modifying only the files that need fixing |
 
-The Fixer is the only agent permitted to modify existing source files. It uses **surgical edit mode** — making the smallest possible change to fix each specific bug, never rewriting whole files.
+The Fixer Agent is the **only agent allowed to modify code** during the bug fix loop. It receives the fix plan and executes it precisely.
 
-**File Operation Support:**
-- `READ_FILE: path` — Read entire file
-- `READ_FILE: path; LINES: 10-25` — Read specific line range
-- `READ_FILE: path; CONTEXT_LINE: 15; CONTEXT_LINES: 5` — Read with context
-- Patch-style edit operations with before/after context
-
-**Strict constraints:**
-- Only modifies files listed in the fix plan
-- Cannot modify `architecture/` artifacts
-- Cannot introduce new dependencies without architecture approval
-- Bug fix loop runs up to `max_fix_iterations: 5` times before halting
+**Fixer constraints:**
+- Can ONLY modify files listed in the fix plan
+- Must preserve unrelated code
+- Must run syntax validation after each fix
+- Cannot introduce new bugs
 
 ---
 
@@ -563,28 +725,15 @@ The Fixer is the only agent permitted to modify existing source files. It uses *
 |---|---|
 | **Prompt file** | `agents/verifier_prompt.txt` |
 | **Model** | Configured in `config.yaml` |
-| **Input** | Original user prompt + `planning/` + `testing/` + full codebase |
+| **Input** | Fixed codebase + original requirements |
 | **Output** | `verification/VERIFICATION_REPORT.md` |
-| **Purpose** | Final quality inspector — verifies the delivered project matches the original user intent |
+| **Purpose** | Confirms all bugs are resolved and requirements are met |
 
-The Verifier is the **last agent before delivery**. It performs a comprehensive intent alignment check.
-
-**Verification Checklist:**
-- All requirements from project plan addressed
-- Architecture matches the specified tech stack
-- All code files are complete and compilable
-- Tests passing (or acceptable failure rate)
-- `README.md` exists with setup instructions
-- No critical security issues detected
-- Project ran successfully (verified via test report)
-- All errors were addressed by Fixer agent
-
-**Output includes:**
-- Intent Alignment score (0-100%)
-- Feature coverage report
-- Gap analysis (what was missed)
-- Overall confidence score
-- Delivery recommendation
+The Verifier Agent performs final validation:
+- Re-runs the Testing Agent to confirm no new errors
+- Validates requirements coverage
+- Checks for regression (did fixes break working features?)
+- Generates final quality score
 
 ---
 
@@ -594,821 +743,1717 @@ The Verifier is the **last agent before delivery**. It performs a comprehensive 
 |---|---|
 | **Prompt file** | `agents/readme_generator_prompt.txt` |
 | **Model** | Configured in `config.yaml` |
-| **Input** | Project name, description, tech stack, features, file structure |
-| **Output** | `README.md` in project root |
-| **Purpose** | Generates a professional, emoji-enhanced README for the delivered project |
+| **Input** | Complete generated project structure |
+| **Output** | `README.md` for the generated project |
+| **Purpose** | Generates professional documentation for the generated project |
 
-The README Generator creates developer-ready documentation including: project title, feature list, tech stack badges, getting started guide, installation steps, project structure overview, usage instructions, and contributing guidelines.
+The README Generator creates:
+- Project overview
+- Tech stack summary
+- Setup instructions
+- API documentation (if applicable)
+- Folder structure explanation
 
 ---
 
 ## Workflow State Machine
 
-MUMMY's workflow is governed by a strict state machine that enforces valid phase transitions and prevents illegal state jumps.
+The workflow state machine (`workflow/state_machine.py`) manages phase transitions with built-in validation gates, checkpointing, and rollback capabilities.
 
 ```
-IDLE
-  └─► REQUIREMENT_ANALYSIS
-          └─► COMPETITIVE_RESEARCH
-                   └─► PLANNING
-                            └─► ARCHITECTURE
-                                     └─► DESIGN_RESEARCH
-                                              ├─► BACKEND_CODING ──┐
-                                              └─► FRONTEND_CODING ─┤
-                                                                    └─► CODE_VALIDATION
-                                                                             └─► TESTING
-                                                                                  └─► BUG_ANALYSIS
-                                                                                           └─► FIX_PLANNING
-                                                                                                    └─► FIXING
-                                                                                                         └─► (loop back to TESTING)
-                                                                                                         └─► VERIFICATION
-                                                                                                                  └─► COMPLETE
-                                                                                                                  └─► FAILED
-                                                                                                                  └─► CANCELLED
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         WORKFLOW STATE MACHINE                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+                           ┌──────────────┐
+                           │     IDLE     │
+                           └──────┬───────┘
+                                  │
+                                  ▼
+                    ┌─────────────────────────┐
+                    │    REQUIREMENT_ANALYSIS │
+                    └───────────┬─────────────┘
+                                │
+                                ▼
+                    ┌─────────────────────────┐
+                    │ COMPETITIVE_RESEARCH    │
+                    └───────────┬─────────────┘
+                                │
+                                ▼
+                    ┌─────────────────────────┐
+                    │       PLANNING          │
+                    └───────────┬─────────────┘
+                                │
+                                ▼
+                    ┌─────────────────────────┐
+                    │      ARCHITECTURE       │──► [FREEZE ARCHITECTURE]
+                    └───────────┬─────────────┘
+                                │
+                                ▼
+                    ┌─────────────────────────┐
+                    │    DESIGN_RESEARCH      │
+                    └───────────┬─────────────┘
+                                │
+          ┌─────────────────────┼─────────────────────┐
+          ▼                     ▼                     ▼
+┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────┐
+│ FRONTEND_CODING │  │  BACKEND_CODING │  │   CODE_VALIDATION   │
+│   (7 phases)    │  │   (7 phases)    │  │                     │
+└────────┬────────┘  └────────┬────────┘  └──────────┬──────────┘
+         │                    │                      │
+         └────────────────────┼──────────────────────┘
+                              │
+                              ▼
+                    ┌─────────────────────────┐
+                    │       TESTING           │
+                    └───────────┬─────────────┘
+                                │
+                                ▼
+                    ┌─────────────────────────┐
+                    │     BUG_ANALYSIS         │
+                    └───────────┬─────────────┘
+                                │
+              ┌─────────────────┼─────────────────┐
+              │                 │                 │
+              ▼                 ▼                 ▼
+      ┌───────────────┐  ┌───────────────┐  ┌───────────────┐
+      │  FIX_PLANNING │  │  FIXING (loop)│  │   VERIFICATION│
+      └───────────────┘  └───────┬───────┘  └───────────────┘
+                                 │
+                    ┌────────────┴────────────┐
+                    │   (up to 5 iterations)  │
+                    └────────────┬────────────┘
+                                 │
+                                 ▼
+                    ┌─────────────────────────┐
+                    │       COMPLETE          │
+                    └─────────────────────────┘
+
+                    ┌─────────────────────────┐
+                    │   ERROR RECOVERY        │
+                    │                         │
+                    │  FAILED ◄──────────────┤
+                    │    │                   │
+                    │    │ CANCELLED         │
+                    └────┴───────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         VALIDATION GATES                                    │
+│  Each transition requires passing quality thresholds before proceeding      │
+│  • Confidence Score > threshold                                            │
+│  • All required files generated                                            │
+│  • Architecture compliance verified                                         │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**All states are defined in `core/types.py` as the canonical `WorkflowState` enum:**
+**State Transitions:**
 
-| State | Description |
-|---|---|
-| `IDLE` | Initial state, awaiting input |
-| `REQUIREMENT_ANALYSIS` | TRD generation in progress |
-| `COMPETITIVE_RESEARCH` | Market scan in progress |
-| `PLANNING` | Master project plan creation |
-| `ARCHITECTURE` | System architecture design + freeze |
-| `DESIGN_RESEARCH` | UI/UX pattern research |
-| `BACKEND_CODING` | 7-phase backend generation |
-| `FRONTEND_CODING` | 7-phase frontend generation |
-| `CODE_VALIDATION` | Pre-build file-by-file validation |
-| `TESTING` | Test writing + execution |
-| `BUG_ANALYSIS` | Root cause analysis |
-| `FIX_PLANNING` | Fix strategy creation |
-| `FIXING` | Surgical code fixes |
-| `VERIFICATION` | Intent alignment check |
-| `COMPLETE` | Successful delivery |
-| `FAILED` | Unrecoverable error |
-| `CANCELLED` | User-initiated or timeout cancellation |
+```
+IDLE → REQUIREMENT_ANALYSIS → COMPETITIVE_RESEARCH → PLANNING → ARCHITECTURE
+    → SEARCH_ARCHITECTURE → DESIGN_RESEARCH → FRONTEND_CODING / BACKEND_CODING
+    → CODE_VALIDATION → TESTING → BUG_ANALYSIS → FIX_PLANNING → FIXING
+    → [loop back to TESTING up to 5 times] → VERIFICATION → COMPLETE
+    
+Error states:
+    → FAILED (irrecoverable error)
+    → CANCELLED (user-initiated)
+```
 
-**Checkpoint & Recovery:** After every phase the orchestrator saves a `CHECKPOINT.json` with:
-- Current state
-- Completed phases list
-- All artifact paths
-- Confidence scores
-- Timestamp
-
-If MUMMY crashes or is interrupted, `--resume` mode restores from the last checkpoint.
+**State Machine Features:**
+- **Checkpointing** — Saves workflow state at each phase transition
+- **Recovery** — Resumes from last successful phase after crash
+- **Validation Gates** — Enforces quality thresholds before phase progression
+- **Rollback** — Reverts to previous state if phase fails after retries
+- **Phase Iteration** — Tracks iteration count for fix loops
 
 ---
 
 ## Core Infrastructure Modules
 
-### Workflow Engine (V2)
+### Workflow Engine V3
 
-**`core/workflow.py`** — Production async workflow engine.
+**File:** [`workflow/orchestrator.py`](mummy/workflow/orchestrator.py)
 
-The V2 engine is fully asynchronous (using `asyncio`) and supports parallel phase execution. Key components:
+The Workflow Engine V3 is the central orchestration component that manages the entire code generation pipeline. It coordinates between agents, handles phase execution, manages state transitions, and provides parallel execution capabilities.
 
-- **`PhaseConfig`** — Configures each phase (timeout, max retries, retry delay, parallelization eligibility)
-- **`PhaseContext`** — Immutable context passed to each phase executor (workflow ID, paths, config, inputs)
-- **`PhaseExecutor`** (abstract) — Base class for all phase executors with built-in retry logic
-- **`WorkflowEngine`** — Top-level orchestrator managing the full `PhaseConfig` registry
-
-Each phase executor's `execute()` and `validate_output()` are async, enabling the engine to run multiple phases concurrently when `can_parallelize: true`.
+**Key Features:**
+- Phase-based execution with detailed phase dossiers
+- Parallel frontend/backend execution
+- Checkpoint and recovery system
+- Real-time progress tracking
+- Phase iteration management
 
 ---
 
 ### AI Interface Layer
 
-**`ai_interface.py`** (V1, deprecated) / **`core/ai_interface_v2.py`** (V2)
+**Files:** 
+- [`core/ai_interface_v2.py`](mummy/core/ai_interface_v2.py) — Production AI interface
+- [`ai_interface.py`](mummy/ai_interface.py) — Legacy interface (deprecated)
 
-The AI Interface is the **single abstraction layer** for all LLM calls. It handles:
-
-- **Multi-provider routing** — Anthropic, OpenAI, OpenRouter, NVIDIA APIs
-- **Streaming responses** — Real-time token streaming to the `StreamingFileExtractor`
-- **Rate limiting** — Per-provider token-per-minute and request-per-minute limits
-- **Retry logic** — Exponential backoff on API failures
-- **Response caching** — SHA-256 keyed response cache to avoid redundant calls
-- **WaitingTimer** — Daemon thread that prints elapsed time during long API calls
-- **Token counting** — Tracks usage per agent per session
+Provides unified access to multiple AI providers with streaming support, automatic retries, and fallback mechanisms.
 
 ---
 
 ### Provider Intelligence System
 
-**`core/provider_intelligence.py`**
+**File:** [`core/provider_intelligence.py`](mummy/core/provider_intelligence.py)
 
-Manages AI provider health with real-time metrics:
-
-- **`ProviderMetrics`** — per-model request count, success rate, avg latency, consecutive failures
-- **`ProviderStatus`** — `ONLINE` | `DEGRADED` | `OFFLINE` (determined automatically from failure rate)
-- **Smart routing** — Automatically avoids degraded/offline providers
-- **Fallback chains** — Each agent has a primary provider and automatic fallback options
-- **Metrics persistence** — Provider health saved to `.mummy_cache/provider_metrics.json`
+Manages multiple AI providers with:
+- Health monitoring and status tracking
+- Load balancing across providers
+- Automatic fallback on provider failure
+- Cost optimization
 
 ---
 
 ### Skills Manager
 
-**`skills_manager.py`** / **`core/skills_manager_v2.py`**
+**Files:** 
+- [`core/skills_manager_v2.py`](mummy/core/skills_manager_v2.py) — Production skills manager
+- [`skills_manager.py`](mummy/skills_manager.py) — Legacy manager
 
-The Skills Manager dynamically loads relevant expert knowledge — called "skills" — into each agent's system prompt before generation. This is what makes agents expert-level rather than generic.
-
-**How it works:**
-```
-Agent invocation request
-        ↓
-Load base skills from config (agent-specific)
-        ↓
-Detect context patterns from prompt (50+ tech patterns)
-        ↓
-Load contextual skills (React, TypeScript, NestJS, FastAPI, etc.)
-        ↓
-Score + rank by relevance
-        ↓
-Return top-N skills (default: 10, configurable)
-        ↓
-Inject into agent system prompt
-```
-
-**Configuration:**
-```yaml
-skills:
-  max_skills_per_agent: 10
-  max_content_chars: 2000
-  min_score_threshold: 1.0
-```
-
-Skills are stored as `.txt` files in `.agent/skills/skills/` — covering React, TypeScript, NestJS, FastAPI, PostgreSQL, Redis, authentication, testing, accessibility, performance, security, and 700+ more topics.
+Dynamic skill loading system with 700+ skills organized by category. Supports skill recommendations, relevance scoring, and caching.
 
 ---
 
 ### Artifact Manager
 
-**`artifact_manager.py`** / **`core/artifact_manager_v2.py`**
+**Files:** 
+- [`core/artifact_manager_v2.py`](mummy/core/artifact_manager_v2.py) — Production artifact manager
+- [`artifact_manager.py`](mummy/artifact_manager.py) — Legacy manager
 
-The Artifact Manager is the **shared memory bus** between all agents. Agents never communicate directly — they write artifacts, the next agent reads them.
+Manages all artifacts (files, documents) produced during the workflow with phase locking, version control, and checkpointing.
 
-**Artifact directory structure created:**
+---
+
+### Contextual Memory
+
+**File:** [`core/contextual_memory.py`](mummy/core/contextual_memory.py)
+
+Persistent memory system that learns from each build, storing patterns, preferences, and successful strategies.
+
+---
+
+### Knowledge Harvester
+
+**File:** [`core/knowledge_harvester.py`](mummy/core/knowledge_harvester.py)
+
+AI-powered system that extracts patterns from successful builds and feeds them back into the skills system.
+
+---
+
+### Error Detector
+
+**File:** [`core/error_detector.py`](mummy/core/error_detector.py)
+
+AI-powered failure analysis that diagnoses errors and stores solutions in memory for future reference.
+
+---
+
+### Architecture Enforcer
+
+**File:** [`core/architecture_enforcer.py`](mummy/core/architecture_enforcer.py)
+
+Hash-based architecture freeze system that prevents design drift during bug fixes. Creates SHA-256 hash lock files.
+
+---
+
+### Production Enforcer
+
+**File:** [`core/production_enforcer.py`](mummy/core/production_enforcer.py)
+
+Validates production-readiness:
+- Secret scanning
+- Required files check
+- Security vulnerability detection
+- Best practices enforcement
+
+---
+
+### Confidence Scorer
+
+**File:** [`core/confidence_scorer.py`](mummy/core/confidence_scorer.py)
+
+Multi-axis build quality scoring system (0-100) that evaluates:
+- Code quality
+- Test coverage
+- Documentation completeness
+- Architecture adherence
+
+---
+
+### Validation Gates
+
+**File:** [`core/validation_gates.py`](mummy/core/validation_gates.py)
+
+Quality threshold enforcement system that gates phase transitions based on configurable quality metrics.
+
+---
+
+### Streaming File Extractor
+
+**File:** [`core/streaming_file_extractor.py`](mummy/core/streaming_file_extractor.py)
+
+Real-time streaming file parsing and disk writes. Enables Cursor/Bolt-style live file display during generation.
+
+---
+
+### File Generation Tracker
+
+**File:** [`core/file_generation_tracker.py`](mummy/core/file_generation_tracker.py)
+
+Vibe-coding-style live file display that shows file creation progress in real-time.
+
+---
+
+### Determinism / Build Hasher
+
+**File:** [`core/determinism.py`](mummy/core/determinism.py)
+
+SHA-256 build spec hashing for reproducible builds. Ensures same input produces same output.
+
+---
+
+### Codebase Fixer
+
+**File:** [`core/codebase_fixer.py`](mummy/core/codebase_fixer.py)
+
+Comprehensive codebase repair system that handles:
+- Syntax error fixes
+- Import resolution
+- Missing dependency detection
+- Truncated file recovery
+- Code completion for partial implementations
+
+---
+
+### Project Validator
+
+**File:** [`core/project_validator.py`](mummy/core/project_validator.py)
+
+Full project validation system with:
+- Domain contract validation
+- Architecture compliance checking
+- Feature matrix verification
+- Integration testing
+
+---
+
+### Domain Contracts
+
+**File:** [`core/domain_contracts.py`](mummy/core/domain_contracts.py)
+
+Domain-specific code generation contracts that define:
+- Expected file structures
+- Required interfaces
+- API contracts
+- Integration patterns
+
+---
+
+### Enterprise Feature Matrix
+
+**File:** [`core/enterprise_feature_matrix.py`](mummy/core/enterprise_feature_matrix.py)
+
+Comprehensive enterprise feature definitions with:
+- Feature categories
+- Compatibility matrices
+- Dependency graphs
+- Migration paths
+
+---
+
+### Template Manager
+
+**File:** [`core/template_manager.py`](mummy/core/template_manager.py)
+
+Project starter template management system with:
+- Template discovery
+- Profile-based selection
+- Custom template support
+- Version management
+
+---
+
+### Tool Handler
+
+**File:** [`core/tool_handler.py`](mummy/core/tool_handler.py)
+
+Dynamic tool execution system for agents with:
+- Tool discovery and registration
+- Parameter validation
+- Execution sandboxing
+- Result caching
+
+---
+
+### Skill Learning
+
+**File:** [`core/skill_learning.py`](mummy/core/skill_learning.py)
+
+Implementation of the 4-step skill learning workflow:
+- Task reading
+- Skill picking
+- Skill learning
+- Task performance
+
+---
+
+## The Resonance Engine
+
+The Resonance Engine is a 6-phase emotionally-driven design intelligence system that replaces naive visual scraping with a **Resonance-Aware Design Intelligence Layer**.
+
 ```
-.artifacts/
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    THE RESONANCE ENGINE - 6 PHASES                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+│  PHASE 1:   │     │  PHASE 2:   │     │  PHASE 3:   │     │  PHASE 4:   │
+│ CONTEXTUAL │────►│  EMOTIONAL  │────►│   DESIGN    │────►│  RESONANCE  │
+│INTELLIGENCE │     │    INTENT   │     │TRANSLATION  │     │   SCORING   │
+│             │     │             │     │             │     │             │
+│ • Industry  │     │ • Tone      │     │ • Aesthetic │     │ • Visual    │
+│ • Audience  │     │ • Mood      │     │ • Typography│     │   Coherence │
+│ • Intent    │     │ • Cultural  │     │ • Layout    │     │ • UX Fit    │
+│ • Context   │     │   Context   │     │ • Patterns  │     │ • Confidence│
+└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
+        │                   │                   │                   │
+        ▼                   ▼                   ▼                   ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  OUTPUTS TO DESIGN RESEARCH AGENT                                          │
+│  • industry, target_audience, interaction_type                              │
+│  • emotional_tone, cultural_context, sentiment_score                       │
+│  • semantic_keywords, design_patterns, confidence                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+       │                                                           │
+       ▼                                                           │
+┌─────────────┐                                                    │
+│  PHASE 5:   │◄───────────────────────────────────────────────────┘
+│ TRACEABILITY│          PHASE 6: FEEDBACK LOOP
+│             │
+│ • Decision  │     ┌─────────────────────────────────────────────┐
+│   Logging   │     │  Behavioral Analytics & Learning             │
+│ • Chain of  │────►│                                             │
+│   Design    │     │  • Collect: Build outcomes, user feedback   │
+│   Reasoning │     │  • Analyze: Resonance scores vs results      │
+│ • Audit     │     │  • Adapt: Refine design translation rules    │
+│   Trail     │     │  • Store: Update contextual memory            │
+└─────────────┘     └─────────────────────────────────────────────┘
+```
+
+```
+PLANNING → ARCHITECTURE → EMOTIONAL_INTENT → DESIGN_TRANSLATION 
+    → FRONTEND_CODING → RESONANCE_SCORING → [REDESIGN_LOOP] → VERIFICATION
+```
+
+### Phase 1: Contextual Intelligence Layer
+
+**File:** [`resonance/contextual_intelligence.py`](mummy/resonance/contextual_intelligence.py)
+
+Extracts structured semantic + contextual intelligence from design sources:
+- Industry classification
+- Target audience detection
+- Functional pattern classification
+- Emotional tone detection
+- Cultural inference
+
+**Output:**
+```json
+{
+  "industry": "fintech",
+  "target_audience": "enterprise",
+  "interaction_type": "dashboard",
+  "emotional_tone": "professional",
+  "cultural_context": "north_america",
+  "semantic_keywords": ["analytics", "reporting", "data"],
+  "design_patterns": ["card_layout", "sidebar_navigation"]
+}
+```
+
+---
+
+### Phase 2: Emotional Intent Engine
+
+**File:** [`resonance/emotional_intent.py`](mummy/resonance/emotional_intent.py)
+
+Classifies emotional intent from project brief:
+- Product category analysis
+- User type classification
+- Risk level assessment
+- Desired emotional state mapping
+
+**Output:**
+```json
+{
+  "emotional_intent": "Trust",
+  "confidence": 0.92,
+  "rationale": "Financial product requiring user confidence",
+  "risk_level": "financial",
+  "user_type": "enterprise"
+}
+```
+
+**Supported Emotional Intents:**
+- Trust, Urgency, Focus, Creativity
+- Exploration, Authority, Comfort, Precision
+
+---
+
+### Phase 3: Emotional-to-Design Translation System
+
+**File:** [`resonance/design_translation.py`](mummy/resonance/design_translation.py)
+
+Maps emotional intent to design tokens deterministically:
+- Spacing scale
+- Border radius
+- Color contrast
+- Animation speed
+- Typography weight
+- Semantic density
+
+**Output:**
+```json
+{
+  "Trust": {
+    "spacing_scale": "wide",
+    "border_radius": "medium",
+    "color_contrast": "moderate",
+    "animation_speed": "calm",
+    "typography_weight": "regular",
+    "semantic_density": "balanced"
+  }
+}
+```
+
+---
+
+### Phase 4: Resonance Proxy Scoring System
+
+**File:** [`resonance/resonance_scorer.py`](mummy/resonance/resonance_scorer.py)
+
+Calculates resonance score using proxy formula:
+```
+R = (Clarity × Flow × Cultural Alignment × Intent Consistency) / (Friction + Ambiguity)
+```
+
+- Score range: 0-100
+- Threshold: 75 (trigger redesign if < 75)
+
+**Output:**
+```json
+{
+  "resonance_score": 82,
+  "breakdown": {
+    "clarity": 0.85,
+    "flow": 0.90,
+    "cultural_alignment": 0.80,
+    "intent_consistency": 0.88,
+    "friction": 0.15,
+    "ambiguity": 0.10
+  },
+  "passes_threshold": true
+}
+```
+
+---
+
+### Phase 5: Deterministic Traceability Logger
+
+**File:** [`resonance/traceability.py`](mummy/resonance/traceability.py)
+
+Logs traceability chain from intent to UI:
+- Emotional intent → design token → component → UI
+- Architecture freeze before styling
+- All tokens traceable to intent
+
+---
+
+### Phase 6: Feedback Loop
+
+**File:** [`resonance/feedback_loop.py`](mummy/resonance/feedback_loop.py)
+
+Collects behavioral metrics and refines emotional mapping:
+- Session duration
+- Task completion rate
+- Drop-off points
+- Conversion behavior
+
+---
+
+## AppSpec Compiler System
+
+The AppSpec system provides certified module packs for enterprise applications with compatibility checking and automated compilation.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                       APPSPEC COMPILER SYSTEM                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           INPUTS                                            │
+│  • User Requirements    • Existing Project    • Module Pack Requests        │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PHASE 1: SCHEMA & VALIDATION                           │
+│  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
+│  │   AppSpec     │    │   Validate    │    │   Schema Definition    │    │
+│  │   Builder     │───►│   Structure   │───►│   (JSON Schema)        │    │
+│  └────────────────┘    └────────────────┘    └────────────────────────┘    │
+│         │                    │                      │                       │
+│         ▼                    ▼                      ▼                       │
+│    Typed AppSpec        Validated            Error Report                   │
+│    (Python Dict)        / Invalid                                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PHASE 2: MODULE PACK REGISTRY                          │
+│  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
+│  │   Module      │    │   Resolve    │    │   Module Pack          │    │
+│  │   Request     │───►│   Packs       │───►│   Dependencies         │    │
+│  └────────────────┘    └────────────────┘    └────────────────────────┘    │
+│         │                    │                      │                       │
+│         ▼                    ▼                      ▼                       │
+│    Feature Type         Resolved          Dependency Graph                 │
+│    Categories           Module Packs                                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PHASE 3: COMPATIBILITY SOLVER                         │
+│  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
+│  │   Version     │    │   Conflict    │    │   Migration           │    │
+│  │   Conflicts   │───►│   Resolution  │───►│   Path Planner         │    │
+│  └────────────────┘    └────────────────┘    └────────────────────────┘    │
+│         │                    │                      │                       │
+│         ▼                    ▼                      ▼                       │
+│    Dependency         Solved               Migration                        │
+│    Issues             Conflicts            Plan                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PHASE 4: COMPILER                                     │
+│  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
+│  │   Generate    │    │   Inject       │    │   Apply                │    │
+│  │   Code        │───►│   Module      │───►│   Configurations       │    │
+│  └────────────────┘    └────────────────┘    └────────────────────────┘    │
+│         │                    │                      │                       │
+│         ▼                    ▼                      ▼                       │
+│    Source Code         Module Code           Config Files                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PHASE 5: CERTIFICATION PIPELINE                        │
+│  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
+│  │   Quality     │    │   Security    │    │   Compatibility        │    │
+│  │   Checks      │───►│   Scan        │───►│   Tests                │    │
+│  └────────────────┘    └────────────────┘    └────────────────────────┘    │
+│         │                    │                      │                       │
+│         ▼                    ▼                      ▼                       │
+│    Quality Score         Security             Test Results                  │
+│                          Report                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PHASE 6: CERTIFICATION RUNTIME                        │
+│  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
+│  │   Runtime     │    │   Deployable  │    │   Certified           │    │
+│  │   Validation │───►│   Artifact    │───►│   Module Pack          │    │
+│  └────────────────┘    └────────────────┘    └────────────────────────┘    │
+│         │                    │                      │                       │
+│         ▼                    ▼                      ▼                       │
+│    Runtime OK           Build Artifact        CERTIFIED ✓                  │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      CERTIFIED MODULE PACKS                                │
+│  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐     │
+│  │  Auth       │ │  Database    │ │   UI        │ │   API        │     │
+│  │  Modules    │ │  Connectors  │ │  Components │ │  Integrations│     │
+│  └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘     │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Schema & Validation
+
+**File:** [`core/appspec/schema.py`](mummy/core/appspec/schema.py)
+
+```python
+from mummy.core.appspec import build_app_spec, validate_app_spec
+
+# Build AppSpec from requirements
+app_spec = build_app_spec(requirements)
+
+# Validate AppSpec structure
+is_valid = validate_app_spec(app_spec)
+```
+
+---
+
+### Module Pack Registry
+
+**File:** [`core/appspec/module_pack_registry.py`](mummy/core/appspec/module_pack_registry.py)
+
+Resolves module packs for enterprise features:
+- Authentication modules
+- Database connectors
+- UI component libraries
+- API integrations
+
+---
+
+### Compatibility Solver
+
+**File:** [`core/appspec/compatibility_solver.py`](mummy/core/appspec/compatibility_solver.py)
+
+Solves module pack compatibility issues:
+- Version conflict resolution
+- Dependency graph optimization
+- Migration path planning
+
+---
+
+### Compiler
+
+**File:** [`core/appspec/compiler.py`](mummy/core/appspec/compiler.py)
+
+Compiles AppSpec into deployable application:
+- Code generation from specs
+- Configuration injection
+- Integration assembly
+
+---
+
+### Certification Pipeline
+
+**File:** [`core/appspec/certification_pipeline.py`](mummy/core/appspec/certification_pipeline.py)
+
+Certifies module packs for production use:
+- Security validation
+- Performance benchmarking
+- Compatibility testing
+
+---
+
+### Certification Runtime
+
+**File:** [`core/appspec/certification_runtime.py`](mummy/core/appspec/certification_runtime.py)
+
+Runtime certification execution:
+- Dynamic validation
+- Live compatibility checks
+- Runtime security scanning
+
+---
+
+## Plugin System
+
+**Directory:** [`mummy/plugins/`](mummy/plugins/)
+
+Extensible plugin architecture with MCP integration.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         PLUGIN SYSTEM ARCHITECTURE                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                        MUMMY CORE                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │                     PLUGIN MANAGER                                  │   │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │   │
+│  │  │  Plugin    │  │   Plugin    │  │  Version    │              │   │
+│  │  │  Discovery │  │   Install   │  │  Management │              │   │
+│  │  └─────────────┘  └─────────────┘  └─────────────┘              │   │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │   │
+│  │  │  Plugin    │  │  Dependency │  │   Plugin    │              │   │
+│  │  │  UnInstall │  │  Resolution │  │   Enable/   │              │   │
+│  │  │            │  │             │  │   Disable   │              │   │
+│  │  └─────────────┘  └─────────────┘  └─────────────┘              │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+└───────────────────────────────┬─────────────────────────────────────────────┘
+                                │
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PLUGIN REGISTRY                                        │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │  plugins/manifest.json                                              │   │
+│  │  ┌────────────────────────────────────────────────────────────────┐ │   │
+│  │  │  "mummy-plugin-example": {                                     │ │   │
+│  │  │    "version": "1.0.0",                                        │ │   │
+│  │  │    "enabled": true,                                           │ │   │
+│  │  │    "dependencies": ["other-plugin"],                          │ │   │
+│  │  │    "hooks": ["before_code_gen", "after_test"]              │ │   │
+│  │  │  }                                                             │ │   │
+│  │  └────────────────────────────────────────────────────────────────┘ │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+└───────────────────────────────┬─────────────────────────────────────────────┘
+                                │
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PLUGIN TYPES                                           │
+│                                                                          │
+│  ┌───────────────────┐    ┌───────────────────┐    ┌───────────────────┐ │
+│  │   CORE PLUGINS   │    │   DOMAIN PLUGINS  │    │   MCP PLUGINS     │ │
+│  │                   │    │                   │    │                   │ │
+│  │ • Skills Manager │    │ • web_app         │    │ • mcp_integration │ │
+│  │ • Artifact Mgr   │    │ • mobile_app      │    │ • External AI     │ │
+│  │ • Config Manager │    │ • api_service     │    │ • Tool Sharing    │ │
+│  │                   │    │ • dashboard      │    │ • Cross-platform  │ │
+│  └───────────────────┘    └───────────────────┘    └───────────────────┘ │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                │
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      PLUGIN LIFECYCLE                                      │
+│                                                                          │
+│     ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐       │
+│     │DISCOVER │────►│ INSTALL │────►│ ENABLE  │────►│  EXECUTE │       │
+│     └─────────┘     └─────────┘     └─────────┘     └─────────┘       │
+│                                                              │           │
+│                                                              ▼           │
+│     ┌─────────┐     ┌─────────┐                           ┌─────────┐ │
+│     │DISABLE  │◄────│ UNINSTALL│◄──────────────────────────┤  HOOKS  │ │
+│     └─────────┘     └─────────┘                           └─────────┘ │
+│                                                                          │
+│     Hook Points:                                                         │
+│     • before_requirement_analysis    • after_code_generation           │
+│     • before_planning                 • after_testing                   │
+│     • before_architecture             • on_error                        │
+│     • before_coding                   • on_complete                     │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Plugin Manager
+
+**File:** [`plugins/plugin_manager.py`](mummy/plugins/plugin_manager.py)
+
+Manages plugin lifecycle:
+- Plugin discovery
+- Installation/uninstallation
+- Version management
+- Dependency resolution
+
+---
+
+### MCP Integration
+
+**File:** [`plugins/mcp_integration.py`](mummy/plugins/mcp_integration.py)
+
+Model Context Protocol integration for:
+- External AI service connections
+- Tool sharing between agents
+- Cross-platform communication
+
+---
+
+### Domain Plugins
+
+**Directory:** [`plugins/domains/`](mummy/plugins/domains/)
+
+Domain-specific plugins:
+- [`plugins/domains/web_app.py`](mummy/plugins/domains/web_app.py) — Web application domain
+
+---
+
+## GitHub Integration
+
+**Directory:** [`mummy/github/`](mummy/github/)
+
+Native GitHub integration with Actions and MummyAction support.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      GITHUB INTEGRATION                                     │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+                         ┌─────────────────────────┐
+                         │      GITHUB REPO        │
+                         │                         │
+                         │  ┌───────────────────┐  │
+                         │  │   .github/        │  │
+                         │  │   workflows/      │  │
+                         │  │   mummy-action/   │  │
+                         │  └───────────────────┘  │
+                         └───────────┬─────────────┘
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         GITHUB ACTIONS                                      │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │                    mummy-action.yml                                │   │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │   │
+│  │  │   Build     │  │   Test      │  │   Deploy    │              │   │
+│  │  │   Project   │  │   Suite     │  │   Artifact  │              │   │
+│  │  └─────────────┘  └─────────────┘  └─────────────┘              │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      MUMMYACTION WORKFLOW                                   │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │  on: [push, pull_request]                                          │   │
+│  │                                                                       │   │
+│  │  jobs:                                                              │   │
+│  │    mummy-build:                                                     │   │
+│  │      runs-on: ubuntu-latest                                         │   │
+│  │      steps:                                                         │   │
+│  │        - uses: actions/checkout@v3                                  │   │
+│  │        - name: Run MUMMY                                            │   │
+│  │          uses: mummy/github/mummy-action@v1                        │   │
+│  │          with:                                                      │   │
+│  │            prompt: "${{ github.event.inputs.prompt }}"            │   │
+│  │        - name: Upload Artifact                                      │   │
+│  │          uses: actions/upload-artifact@v3                           │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         INTEGRATION POINTS                                  │
+│                                                                          │
+│  ┌───────────────────┐    ┌───────────────────┐    ┌───────────────────┐ │
+│  │   Repository     │    │   Issue Tracking │    │   Pull Requests  │ │
+│  │   Management     │    │                   │    │   Automation     │ │
+│  │                   │    │ • Create Issues  │    │                   │ │
+│  │ • Clone           │    │ • Track Bugs     │    │ • Auto Review    │ │
+│  │ • Push Changes    │    │ • Feature Req    │    │ • Auto Merge     │ │
+│  │ • Branch Mgmt     │    │                   │    │ • Status Checks │ │
+│  └───────────────────┘    └───────────────────┘    └───────────────────┘ │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### GitHub Integration
+
+**File:** [`github/__init__.py`](mummy/github/__init__.py)
+
+Core GitHub integration features:
+- Repository management
+- Issue tracking
+- Pull request automation
+
+---
+
+### MummyAction
+
+**Directory:** [`github/mummy_action/`](mummy/github/mummy_action/)
+
+GitHub Action for MUMMY:
+- Trigger builds from GitHub
+- CI/CD integration
+- Status reporting
+
+---
+
+### Actions Templates
+
+**Directory:** [`github/actions/templates/`](mummy/github/actions/templates/)
+
+Pre-built GitHub Actions templates for:
+- Automated testing
+- Deployment pipelines
+- Code quality checks
+
+---
+
+## Testing Infrastructure
+
+MUMMY includes comprehensive testing infrastructure for generated projects.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      TESTING INFRASTRUCTURE                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         TEST INPUT                                          │
+│  • Generated Project    • Test Requirements    • Environment Config        │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     PHASE 1: STATIC ANALYSIS                               │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │   browser_tester.py                                                 │   │
+│  │                                                                      │   │
+│  │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                │   │
+│  │   │   Open     │  │   Screenshot│ │   Element  │                │   │
+│  │   │   Browser  │──►│   Capture   │──►│   Detection │                │   │
+│  │   └─────────────┘  └─────────────┘  └─────────────┘                │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     PHASE 2: ENHANCED TESTING                              │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │   enhanced_browser_tester.py                                       │   │
+│  │                                                                      │   │
+│  │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                │   │
+│  │   │  Visual    │  │  Performance│  │Accessibility│                │   │
+│  │   │ Regression │  │  Profiling  │  │ Validation │                │   │
+│  │   │  Testing   │  │             │  │            │                │   │
+│  │   └─────────────┘  └─────────────┘  └─────────────┘                │   │
+│  │        │                  │                 │                       │
+│  │        ▼                  ▼                 ▼                       │
+│  │   Visual Diff        Performance        A11y                         │
+│  │   Report            Metrics            Report                       │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     PHASE 3: INTELLIGENT TESTING                           │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │   intelligent_browser_tester.py                                     │   │
+│  │                                                                      │   │
+│  │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                │   │
+│  │   │  AI Element│  │  Auto Test │  │   Smart    │                │   │
+│  │   │  Detection │  │  Generation │  │  Assertions│                │   │
+│  │   └─────────────┘  └─────────────┘  └─────────────┘                │   │
+│  │        │                  │                 │                       │
+│  │        ▼                  ▼                 ▼                       │
+│  │   Element Map         Test Cases         Assertions                  │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     PHASE 4: VISION TESTING                                │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │   vision_test_agent.py                                              │   │
+│  │                                                                      │   │
+│  │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                │   │
+│  │   │   Layout   │  │  Design     │  │   Visual   │                │   │
+│  │   │ Validation │  │  System     │  │  Consistency│                │   │
+│  │   │            │  │  Compliance │  │   Checking │                │   │
+│  │   └─────────────┘  └─────────────┘  └─────────────┘                │   │
+│  │        │                  │                 │                       │
+│  │        ▼                  ▼                 ▼                       │
+│  │   Layout Score      Design Match      Visual Report                 │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     PHASE 5: EXPLORATORY TESTING                          │
+│                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │   exploratory_test_agent.py                                         │   │
+│  │                                                                      │   │
+│  │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                │   │
+│  │   │  Automated │  │    Bug     │  │   Edge     │                │   │
+│  │   │  Exploration│  │  Discovery │  │   Case     │                │   │
+│  │   │            │  │            │  │  Identification│              │   │
+│  │   └─────────────┘  └─────────────┘  └─────────────┘                │   │
+│  │        │                  │                 │                       │
+│  │        ▼                  ▼                 ▼                       │
+│  │   Exploration       Bug Report        Edge Cases                     │
+│  │   Paths                                                          │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         TEST OUTPUT                                         │
+│  • Test Reports    • Bug Reports    • Performance Metrics    • Visual Diffs │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         TEST AGENT WORKFLOW                                 │
+│                                                                          │
+│     ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐           │
+│     │INSTALL │────►│ BUILD   │────►│  RUN   │────►│ANALYZE  │           │
+│     │ Deps   │     │ Project │     │ Tests  │     │ Results │           │
+│     └─────────┘     └─────────┘     └─────────┘     └─────────┘           │
+│                                                              │            │
+│                                                              ▼            │
+│     ┌─────────┐     ┌─────────┐                           ┌─────────┐     │
+│     │GENERATE │◄────│ CAPTURE │◄──────────────────────────┤  REPORT │     │
+│     │ Test   │     │ Errors  │                           │         │     │
+│     └─────────┘     └─────────┘                           └─────────┘     │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Browser Tester
+
+**File:** [`browser_tester.py`](mummy/browser_tester.py)
+
+Basic browser automation for testing generated applications.
+
+---
+
+### Enhanced Browser Tester
+
+**File:** [`enhanced_browser_tester.py`](mummy/enhanced_browser_tester.py)
+
+Advanced browser testing with:
+- Visual regression testing
+- Performance profiling
+- Accessibility validation
+
+---
+
+### Intelligent Browser Tester
+
+**File:** [`intelligent_browser_tester.py`](mummy/intelligent_browser_tester.py)
+
+AI-powered browser testing:
+- Intelligent element detection
+- Automated test case generation
+- Smart assertion writing
+
+---
+
+### Vision Test Agent
+
+**File:** [`vision_test_agent.py`](mummy/vision_test_agent.py)
+
+Visual UI/UX testing agent:
+- Layout validation
+- Design system compliance
+- Visual consistency checking
+
+---
+
+### Exploratory Test Agent
+
+**File:** [`exploratory_test_agent.py`](mummy/exploratory_test_agent.py)
+
+AI-powered exploratory testing:
+- Automated exploration
+- Bug discovery
+- Edge case identification
+
+---
+
+### Interactive Tester
+
+**File:** [`agents/interactive_tester_prompt.txt`](mummy/agents/interactive_tester_prompt.txt)
+
+Interactive testing prompt for user-guided testing sessions.
+
+---
+
+## Multi-Phase Code Generation
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                   MULTI-PHASE CODE GENERATION                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+                    ┌─────────────────────────────────────────────────┐
+                    │         FRONTEND 7-PHASE GENERATION            │
+                    └─────────────────────────────────────────────────┘
+
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │ PHASE 1 │────►│ PHASE 2 │────►│ PHASE 3 │────►│ PHASE 4 │
+    │ Project │     │   Arch  │     │    UI   │     │ Layout  │
+    │  Setup  │     │         │     │Components│     │         │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+         │               │               │               │
+         ▼               ▼               ▼               ▼
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │package   │     │App.tsx │     │ Button  │     │ Header  │
+    │tsconfig  │     │main.tsx│     │ Card    │     │ Sidebar │
+    │vite.cfg │     │router   │     │ Input   │     │ Footer  │
+    │.env     │     │types    │     │ Modal   │     │ Layout  │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+
+         │               │               │               │
+         │               │               │               │
+         ▼               ▼               ▼               ▼
+    ┌─────────────────────────────────────────────────────────────────┐
+    │                    PHASE 5: CORE PAGES                          │
+    │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+    │  │  Home   │  │Dashboard│  │Settings │  │NotFound │         │
+    │  └─────────┘  └─────────┘  └─────────┘  └─────────┘         │
+    └─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+    ┌─────────────────────────────────────────────────────────────────┐
+    │                    PHASE 6: AUTH PAGES                          │
+    │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+    │  │  Login  │  │Register │  │ Profile │  │ForgotPW │         │
+    │  └─────────┘  └─────────┘  └─────────┘  └─────────┘         │
+    └─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+    ┌─────────────────────────────────────────────────────────────────┐
+    │                 PHASE 7: STYLING & INTEGRATION                 │
+    │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+    │  │GlobalCSS│  │Animations│ │ Themes  │  │API Hooks│         │
+    │  └─────────┘  └─────────┘  └─────────┘  └─────────┘         │
+    └─────────────────────────────────────────────────────────────────┘
+
+
+    ════════════════════════════════════════════════════════════════════
+
+                    ┌─────────────────────────────────────────────────┐
+                    │          BACKEND 7-PHASE GENERATION             │
+                    └─────────────────────────────────────────────────┘
+
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │ PHASE 1 │────►│ PHASE 2 │────►│ PHASE 3 │────►│ PHASE 4 │
+    │ Project │     │ Models  │     │ Routes  │     │ Ctrlrs  │
+    │  Setup  │     │         │     │         │     │         │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+         │               │               │               │
+         ▼               ▼               ▼               ▼
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │package   │     │Entity   │     │ GET     │     │ Handler │
+    │nest-cli  │     │Schema   │     │ POST    │     │ DTO     │
+    │tsconfig  │     │Prisma   │     │ PUT     │     │ Response│
+    │.env      │     │TypeORM  │     │ DELETE  │     │         │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+
+         │               │               │               │
+         │               │               │               │
+         ▼               ▼               ▼               ▼
+    ┌─────────────────────────────────────────────────────────────────┐
+    │                    PHASE 5: SERVICES                           │
+    │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+    │  │  User   │  │  Auth   │  │  Order  │  │Payment  │         │
+    │  │ Service │  │ Service │  │ Service │  │ Service │         │
+    │  └─────────┘  └─────────┘  └─────────┘  └─────────┘         │
+    └─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+    ┌─────────────────────────────────────────────────────────────────┐
+    │                    PHASE 6: MIDDLEWARE                         │
+    │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+    │  │  Auth  │  │  CORS   │  │ Logging │  │Validation│         │
+    │  │Middleware│ │        │  │         │  │         │         │
+    │  └─────────┘  └─────────┘  └─────────┘  └─────────┘         │
+    └─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+    ┌─────────────────────────────────────────────────────────────────┐
+    │                 PHASE 7: INTEGRATION                           │
+    │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+    │  │API      │  │Type-safe│  │API      │  │Frontend │         │
+    │  │Client   │  │Contracts│  │Docs     │  │Service  │         │
+    │  └─────────┘  └─────────┘  └─────────┘  └─────────┘         │
+    └─────────────────────────────────────────────────────────────────┘
+
+
+    ════════════════════════════════════════════════════════════════════
+
+                    ┌─────────────────────────────────────────────────┐
+                    │           TESTING 4-PHASE GENERATION          │
+                    └─────────────────────────────────────────────────┘
+
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │ PHASE 1 │────►│ PHASE 2 │────►│ PHASE 3 │────►│ PHASE 4 │
+    │  Unit   │     │Integration│   │   E2E   │     │Performance│
+    │  Tests  │     │  Tests   │     │  Tests  │     │  Tests   │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+         │               │               │               │
+         ▼               ▼               ▼               ▼
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │.test.ts │     │API Tests│     │Playwright│    │  Load   │
+    │.spec.ts │     │Service  │     │Flow Tests│    │  Test   │
+    │Vitest   │     │Tests    │     │Cypress   │    │  k6     │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+
+
+    ════════════════════════════════════════════════════════════════════
+
+                    ┌─────────────────────────────────────────────────┐
+                    │         VALIDATION 4-PHASE CHECKS             │
+                    └─────────────────────────────────────────────────┘
+
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │ PHASE 1 │────►│ PHASE 2 │────►│ PHASE 3 │────►│ PHASE 4 │
+    │ Syntax  │     │ Import  │     │  Type   │     │  Arch   │
+    │         │     │         │     │         │     │         │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+         │               │               │               │
+         ▼               ▼               ▼               ▼
+    ┌─────────┐     ┌─────────┐     ┌─────────┐     ┌─────────┐
+    │Bracket  │     │Module   │     │TS Check │     │Pattern  │
+    │Matching │     │Resolve  │     │         │     │Compliance│
+    │JSX Valid│     │Circular │     │Type Defs│     │Design   │
+    └─────────┘     └─────────┘     └─────────┘     └─────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         PARALLEL EXECUTION                                 │
+│                                                                          │
+│   Frontend Phases 1-7    ║    Backend Phases 1-7                        │
+│   ┌───────────────────║╳────────────────────────────────────────────┐    │
+│   │  Project Setup    ║║   │  Project Setup     │                  │    │
+│   │  Architecture    ║║   │  Models           │                  │    │
+│   │  UI Components   ║║   │  Routes           │                  │    │
+│   │  Layout          ║║   │  Controllers      │                  │    │
+│   │  Core Pages      ║║   │  Services         │                  │    │
+│   │  Auth Pages      ║║   │  Middleware       │                  │    │
+│   │  Styling         ║║   │  Integration      │                  │    │
+│   └───────────────────║╳────────────────────────────────────────────┘    │
+│                         ║║                                               │
+│                         ║║    Both run simultaneously                    │
+│                         ║║    using separate API keys                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Frontend Phases (7 Phases)
+
+| Phase | Files Generated |
+|---|---|
+| 1. Project Setup | `package.json`, `tsconfig.json`, `vite.config.ts`, `.env` |
+| 2. Architecture | Folder structure, `App.tsx`, `main.tsx`, routing |
+| 3. UI Components | Button, Card, Input, Modal, Alert, Loader |
+| 4. Layout | Header, Sidebar, Footer, Layout wrapper |
+| 5. Core Pages | Home, Dashboard, Settings, NotFound |
+| 6. Auth Pages | Login, Register, Profile, ForgotPassword |
+| 7. Styling | Global CSS, animations, themes, API hooks |
+
+### Backend Phases (7 Phases)
+
+| Phase | Files Generated |
+|---|---|
+| 1. Project Setup | `package.json`, build config, environment files |
+| 2. Models | TypeORM/Prisma entities, Pydantic schemas |
+| 3. Routes | Express/NestJS/FastAPI route definitions |
+| 4. Controllers | Request handlers, DTO validation |
+| 5. Services | Business logic layer |
+| 6. Middleware | Auth middleware, CORS, logging |
+| 7. Integration | API client code, type-safe contracts |
+
+### Testing Phases (4 Phases)
+
+| Phase | Description |
+|---|---|
+| 1. Unit Tests | Component and function-level tests |
+| 2. Integration Tests | API and service integration tests |
+| 3. E2E Tests | End-to-end user flow tests |
+| 4. Performance Tests | Load and stress testing |
+
+### Validation Phases (4 Phases)
+
+| Phase | Description |
+|---|---|
+| 1. Syntax Validation | Code syntax checking |
+| 2. Import Validation | Module resolution verification |
+| 3. Type Validation | TypeScript type checking |
+| 4. Architecture Validation | Design pattern compliance |
+
+---
+
+## Workflow & Orchestration Layer
+
+### Orchestrator V3
+
+**File:** [`workflow/orchestrator.py`](mummy/workflow/orchestrator.py)
+
+The main orchestration engine that coordinates the entire workflow:
+- Phase execution management
+- Parallel task coordination
+- Checkpoint and recovery
+- Real-time progress tracking
+
+### State Machine
+
+**File:** [`workflow/state_machine.py`](mummy/workflow/state_machine.py)
+
+Manages workflow states:
+- Phase transitions
+- Validation gates
+- Rollback mechanisms
+- Error handling
+
+### Phase Executor
+
+**File:** [`workflow/phase_execution_brief.py`](mummy/workflow/phase_execution_brief.py)
+
+Executes individual phases with:
+- Input preparation
+- Agent invocation
+- Output validation
+- Error handling
+
+### Phase Dossier
+
+**File:** [`workflow/phase_dossier.py`](mummy/workflow/phase_dossier.py)
+
+Maintains phase execution metadata:
+- Execution history
+- Artifact references
+- Quality metrics
+- Iteration tracking
+
+### Phase Iteration
+
+**File:** [`workflow/phase_iteration.py`](mummy/workflow/phase_iteration.py)
+
+Manages iteration cycles:
+- Fix loop tracking
+- Retry logic
+- Convergence detection
+
+### Frontend Phases
+
+**File:** [`workflow/frontend_phases.py`](mummy/workflow/frontend_phases.py)
+
+7-phase frontend generation with:
+- Phase-specific prompts
+- Model configuration per phase
+- Output streaming
+- Validation gates
+
+### Backend Phases
+
+**File:** [`workflow/backend_phases.py`](mummy/workflow/backend_phases.py)
+
+7-phase backend generation with:
+- Phase-specific prompts
+- Model configuration per phase
+- API contract generation
+- Integration assembly
+
+### Repo Intelligence
+
+**File:** [`workflow/repo_intelligence.py`](mummy/workflow/repo_intelligence.py)
+
+Repository analysis for:
+- Existing code understanding
+- Technology detection
+- Architecture inference
+
+---
+
+## Type System & Result Types
+
+**File:** [`core/types.py`](mummy/core/types.py)
+
+Comprehensive type system with:
+
+### Workflow States
+
+```python
+from mummy.core.types import WorkflowState
+
+states = [
+    WorkflowState.IDLE,
+    WorkflowState.PLANNING,
+    WorkflowState.REQUIREMENT_ANALYSIS,
+    WorkflowState.COMPETITIVE_RESEARCH,
+    WorkflowState.ARCHITECTURE,
+    WorkflowState.SEARCH_ARCHITECTURE,
+    WorkflowState.DESIGN_RESEARCH,
+    WorkflowState.FRONTEND_CODING,
+    WorkflowState.BACKEND_CODING,
+    WorkflowState.CODE_VALIDATION,
+    WorkflowState.TESTING,
+    WorkflowState.BUG_ANALYSIS,
+    WorkflowState.FIX_PLANNING,
+    WorkflowState.FIXING,
+    WorkflowState.VERIFICATION,
+    WorkflowState.COMPLETE,
+    WorkflowState.FAILED,
+    WorkflowState.CANCELLED,
+]
+```
+
+### Agent Names
+
+```python
+from mummy.core.types import AgentName
+
+agents = [
+    AgentName.PLANNER,
+    AgentName.ARCHITECTURE,
+    AgentName.DESIGN_RESEARCH,
+    AgentName.FRONTEND_CODING,
+    AgentName.BACKEND_CODING,
+    AgentName.CODE_VALIDATOR,
+    AgentName.TESTING,
+    AgentName.BUG_ANALYSIS,
+    AgentName.FIX_PLANNER,
+    AgentName.FIXER,
+    AgentName.VERIFIER,
+]
+```
+
+### Result Type
+
+```python
+from mummy.core.types import Result
+
+# Success
+result = Result.success(value="data")
+
+# Failure
+error = Result.failure("Something went wrong")
+
+# Check
+if result.is_success:
+    print(result.value)
+```
+
+---
+
+## Configuration Reference
+
+### config.yaml
+
+**Main configuration file:** [`config.yaml`](mummy/config.yaml)
+
+```yaml
+version: "1.0.0"
+
+system:
+  max_fix_iterations: 5
+  confidence_threshold: 0.75
+  timeout_per_phase: 300
+  enable_parallel_execution: true
+  enable_streaming: true
+
+agents:
+  requirement_analyst:
+    provider: nvidia
+    model: nemotron-3-nano-30b-a3b
+    max_tokens: 8000
+    temperature: 0.7
+  
+  planner:
+    provider: nvidia
+    model: nemotron-3-nano-30b-a3b
+    max_tokens: 10000
+    temperature: 0.7
+  
+  # ... more agent configs
+
+providers:
+  nvidia:
+    api_key: ${NVIDIA_API_KEY}
+    base_url: https://integrate.api.nvidia.com/v1
+  
+  anthropic:
+    api_key: ${ANTHROPIC_API_KEY}
+  
+  openai:
+    api_key: ${OPENAI_API_KEY}
+
+resonance:
+  enabled: true
+  scoring:
+    threshold: 75
+    max_iterations: 3
+```
+
+### config_v2.yaml
+
+**Enhanced configuration:** [`config_v2.yaml`](mummy/config_v2.yaml)
+
+Newer configuration format with enhanced features.
+
+---
+
+## CLI Interface
+
+**File:** [`cli.py`](mummy/cli.py)
+
+MUMMY provides a rich CLI interface:
+
+```bash
+# Create a new project
+mummy create "Build a React SaaS dashboard"
+
+# Continue from checkpoint
+mummy continue --project my-project
+
+# Validate configuration
+mummy validate-config
+
+# List available skills
+mummy list-skills
+
+# Run in debug mode
+mummy create "..." --debug
+```
+
+---
+
+## Artifact Directory Structure
+
+```
+.mummy_artifacts/
 ├── planning/
 │   ├── REQUIREMENTS.md
 │   ├── COMPETITIVE_ANALYSIS.md
 │   └── PROJECT_PLAN.md
 ├── architecture/
 │   ├── ARCHITECTURE.md
-│   ├── ARCHITECTURE_FREEZE.json   ← SHA-256 hash lock
-│   └── TECH_STACK.json
+│   └── architecture.lock
 ├── design/
-│   └── DESIGN_RESEARCH.md
+│   ├── DESIGN_RESEARCH.md
+│   └── design_tokens.json
+├── frontend/
+│   └── [generated frontend files]
+├── backend/
+│   └── [generated backend files]
 ├── code_validation/
 │   └── VALIDATION_REPORT.md
 ├── testing/
 │   ├── TEST_REPORT.md
-│   └── BUG_REPORT.md
+│   └── [test files]
 ├── debugging/
 │   ├── BUG_ANALYSIS.md
 │   ├── FIX_PLAN.md
-│   └── ERRORS_FOUND.md
+│   └── [fixed files]
 ├── verification/
 │   └── VERIFICATION_REPORT.md
-└── CHECKPOINT.json
-```
-
-**Key methods:**
-- `write_artifact(phase, name, content)` — Atomic write with validation
-- `read_artifact(phase, name)` — Read artifact with existence check
-- `artifact_exists(phase, name)` — Existence check
-- `freeze_architecture(spec)` — Creates the SHA-256 lock file
-
----
-
-### Contextual Memory
-
-**`core/contextual_memory.py`**
-
-MUMMY maintains long-term memory across builds. Each successful project teaches MUMMY patterns it can reuse in future projects.
-
-**Memory types stored:**
-| Type | Example |
-|---|---|
-| `preference` | "User always wants dark-mode by default" |
-| `pattern` | "NestJS + Prisma works better than TypeORM for this user" |
-| `error_fix` | "Fix for `Cannot find module tsconfig-paths`" |
-| `design_decision` | "Sidebar navigation preferred over top navigation for dashboards" |
-
-**`MemoryItem` fields:**
-- `content` — Textual description of the learned pattern
-- `type` — Category of memory
-- `tags` — Searchable tags (`["react", "auth", "jwt"]`)
-- `context` — Phase and project context metadata
-- `embedding` — Reserved for future vector search integration
-- `usage_count` — Tracks how often this memory is retrieved
-
-**Retrieval** uses keyword + tag matching (with a future vector search upgrade path).
-
----
-
-### Knowledge Harvester
-
-**`core/knowledge_harvester.py`**
-
-Runs automatically after each successful build. Uses an AI model (Gemini Flash) to analyze the generated project's source code and extract reusable architectural patterns, naming conventions, and code quality insights — storing them in `ContextualMemory`.
-
-This creates a **flywheel effect**: the more projects MUMMY builds, the better it becomes.
-
----
-
-### Error Detector
-
-**`core/error_detector.py`**
-
-Runs after each failed build. Uses AI analysis (Llama 3.3-70B) to extract structured `error_fix` memories from error logs — so MUMMY avoids making the same mistake twice.
-
----
-
-### Architecture Enforcer
-
-**`core/architecture_enforcer.py`**
-
-After the Architecture Agent writes `ARCHITECTURE.md`, the Architecture Enforcer immediately **freezes** it by computing a SHA-256 hash.
-
-- `freeze_architecture(spec)` — Computes hash, saves `ARCHITECTURE_FREEZE.json`
-- `is_frozen()` — Checks if freeze file exists
-- `detect_drift(current_arch)` — Compares current architecture hash against frozen hash
-- If drift is detected, the workflow halts with a descriptive error
-
-This prevents the common AI failure mode of silently changing the architecture mid-build when a fix seems convenient.
-
----
-
-### Production Enforcer
-
-**`core/production_enforcer.py`**
-
-Scans the generated project for production readiness issues:
-
-- **Secret detection** — Scans all JS/TS/Python files for hardcoded API keys, passwords, tokens using regex patterns
-- **Required files check** — Ensures `README.md` and `.gitignore` exist
-- **Security patterns checked:** API key literals, password literals, generic long string tokens
-
-Produces a `ProductionReport` with `is_production_ready: bool` and lists of all detected issues.
-
----
-
-### Confidence Scorer
-
-**`core/confidence_scorer.py`**
-
-Produces a multi-dimensional quality score (0-100) for each build:
-
-| Dimension | What it measures |
-|---|---|
-| `architecture_compliance` | Do generated files match the architecture spec? |
-| `test_coverage` | Do test files exist? What's the coverage? |
-| `code_quality` | No console.log, no hardcoded secrets, proper file organization |
-| `design_adherence` | Does UI match the design research decisions? |
-
-The `overall_confidence` score is a weighted average. If confidence plateaus below `confidence_threshold: 0.8` after multiple fix iterations, the workflow halts to avoid infinite loops.
-
----
-
-### Validation Gates
-
-**`core/validation_gates.py`**
-
-Enforces quality thresholds at each phase transition. Prevents moving to the next phase if the current phase output doesn't meet minimum quality standards.
-
-**Gate checks include:**
-- Domain keyword validation (detects wrong-domain code generation — e.g., e-commerce code generated for a task manager)
-- Critical file existence validation (all framework entry points must exist)
-- Architecture compliance scoring
-- Tech stack consistency checks
-
-**`ValidationResult` fields:**
-- `passed` — Boolean gate pass/fail
-- `score` — Actual quality score achieved
-- `threshold` — Minimum required score
-- `blocking` — Whether a failure blocks the next phase or just warns
-
----
-
-### Streaming File Extractor
-
-**`core/streaming_file_extractor.py`**
-
-The core of MUMMY's real-time file generation display. Instead of waiting for the full AI response and then extracting files, this module processes the token stream as it arrives.
-
-**Algorithm:**
-1. AI model begins streaming response tokens
-2. Each chunk is fed to `StreamingFileExtractor.feed(chunk)`
-3. The extractor scans the growing buffer for completed `````...````` code blocks with `File:` markers
-4. When a complete block is detected: extract file path + content, write to disk, signal the `FileGenerationTracker`
-5. The user sees each file appear on-screen **while the model is still generating the next file**
-6. `finalize()` returns the complete accumulated content for artifact saving
-
-**Supported file marker formats:**
-```
-OPERATION: WRITE
-FILE: src/components/Button.tsx
----
-CONTENT:
-...
-```
-```
-// File: src/components/Button.tsx
-...
-```
-```html
-<!-- File: src/index.html -->
-...
-```
-
----
-
-### File Generation Tracker
-
-**`core/file_generation_tracker.py`**
-
-Provides the **vibe-coding visual experience** — showing each file being generated with a live file tree, code preview snippets, language detection, progress bars per phase, and colorized Rich terminal output.
-
-**Tracks per file:**
-- `FileStatus`: `PENDING` → `GENERATING` → `WRITING` → `COMPLETE` | `ERROR`
-- `size_chars`, `size_lines`
-- Language (auto-detected from extension)
-- Generation time in milliseconds
-- First few lines as preview
-
-**Tracks per phase:**
-- `PhaseProgress`: total expected files, completed count, start/end time, status
-
-This is what makes MUMMY visually resemble Cursor, Bolt, and v0's streaming code generation experience.
-
----
-
-### Determinism / Build Hasher
-
-**`core/determinism.py`**
-
-Ensures reproducible builds. Given the same prompt, architecture, design spec, and model configuration, MUMMY will produce a deterministic SHA-256 `build_hash`.
-
-The `BuildManifest` records:
-- `build_hash` — Unique fingerprint of the build specification
-- `build_id` — Timestamped build identifier
-- `output_files` — All generated file paths
-- `model_versions` — Which model was used for each agent
-
-This supports build auditing, caching, and regression testing.
-
----
-
-## The Resonance Engine
-
-The Resonance Engine (`resonance/`) is MUMMY's **design intelligence system** — a 5-phase pipeline that transforms a project description into emotionally coherent, culturally-aware design specifications. This is what prevents MUMMY from generating generic-looking AI output.
-
-### Phase 1: Contextual Intelligence Layer
-
-**`resonance/contextual_intelligence.py`** — `ContextualIntelligenceEngine`
-
-Extracts structured semantic intelligence from the user's project description using rule-based classification (no external APIs required).
-
-**Extracted dimensions:**
-- `Industry` — fintech, healthcare, ecommerce, education, entertainment, productivity, social, gaming, travel, food
-- `TargetAudience` — consumer, enterprise, small_business, developer, student, senior, children
-- `InteractionType` — dashboard, landing_page, tool, marketplace, social_feed, editor, viewer, form, wizard
-- `EmotionalTone` — professional, casual, playful, serious, urgent, calm, energetic, minimal, luxurious, friendly
-- `CulturalContext` — north_america, europe, asia_pacific, latin_america, middle_east, africa, global
-- `DesignPattern` — card_layout, sidebar_navigation, top_navigation, ...
-- `sentiment_score` — Positive/negative/neutral sentiment of the project description
-- `semantic_keywords` — Top domain-specific keywords extracted
-- `confidence` — Classifier confidence level
-
----
-
-### Phase 2: Emotional Intent Engine
-
-**`resonance/emotional_intent.py`** — `EmotionalIntentEngine`
-
-Maps the contextual intelligence output to one of **8 primary emotional intents**:
-
-| Emotional Intent | Used For |
-|---|---|
-| **Trust** | Fintech, healthcare, legal, enterprise B2B |
-| **Urgency** | E-commerce checkout, alerts, deadlines |
-| **Focus** | Productivity tools, developer tools, editors |
-| **Creativity** | Design tools, creative platforms, portfolios |
-| **Exploration** | Discovery apps, marketplaces, travel |
-| **Authority** | Government, enterprise dashboards, analytics |
-| **Comfort** | Mental health, social apps, consumer tools |
-| **Precision** | Data tools, scientific, medical |
-
-**Additional classifications:**
-- `RiskLevel` — financial, health, creative, casual, informational
-- `UserType` — consumer, enterprise, developer, student, senior, children
-
----
-
-### Phase 3: Emotional-to-Design Translation System
-
-**`resonance/design_translation.py`** — `DesignTranslationEngine`
-
-Creates a **deterministic mapping** from emotional intent to concrete design tokens. All styling decisions are traceable to an emotional reason.
-
-**Design token dimensions:**
-
-| Token | Options |
-|---|---|
-| `SpacingScale` | tight, normal, wide, spacious |
-| `BorderRadius` | sharp, small, medium, large, round |
-| `ColorContrast` | low, moderate, high, very_high |
-| `AnimationSpeed` | none, slow, calm, normal, fast, energetic |
-| `TypographyWeight` | light, regular, medium, semibold, bold |
-| `SemanticDensity` | minimal, light, moderate, dense, very_dense |
-
-**Example mapping:**
-- `Trust` → high color contrast, normal spacing, small border radius, calm animations, bold typography
-- `Creativity` → moderate contrast, wide spacing, large border radius, energetic animations, varied weights
-
-The `DesignTokenSet` is serialized and injected into the Design Research Agent's prompt, constraining its output to be emotionally coherent.
-
----
-
-### Phase 4: Resonance Proxy Scoring System
-
-**`resonance/resonance_scorer.py`** — `ResonanceScorer`
-
-Computes a **Resonance Score** (0-100) for a generated design:
-
-$$R = \frac{Clarity \times Flow \times Cultural\_Alignment \times Intent\_Consistency}{Friction + Ambiguity}$$
-
-**Score thresholds:**
-- Score ≥ 75 → Design accepted, proceed to coding
-- Score < 75 → Trigger redesign loop (Design Research Agent re-runs)
-
-**Score breakdown:**
-- `clarity` (0-1) — How clearly the design communicates its purpose
-- `flow` (0-1) — How naturally the user can navigate the interface
-- `cultural_alignment` (0-1) — How well the design matches the detected cultural context
-- `intent_consistency` (0-1) — How consistent the design is with the emotional intent
-- `friction` (0-1) — How much cognitive effort is required
-- `ambiguity` (0-1) — How many unclear design decisions exist
-
----
-
-### Phase 5: Deterministic Traceability Logger
-
-**`resonance/traceability.py`**
-
-Creates a full audit trail: `emotional_intent → design_token → component → UI element`. Every styling decision in the generated frontend code can be traced back to the original emotional intent from the Resonance Engine.
-
-Also maintains a `token_registry.json` as the source of truth for all design token definitions.
-
----
-
-## Multi-Phase Code Generation
-
-MUMMY splits code generation into multiple sequential phases to overcome LLM token limits and improve output quality.
-
-### Frontend Phases (7 Phases)
-
-```python
-FrontendPhase.PROJECT_SETUP       → 16,000 tokens  temperature=0.1
-FrontendPhase.ARCHITECTURE        → 16,000 tokens  temperature=0.1
-FrontendPhase.UI_COMPONENTS       → 16,000 tokens  temperature=0.2
-FrontendPhase.LAYOUT              → 16,000 tokens  temperature=0.2
-FrontendPhase.PAGES_CORE          → 16,000 tokens  temperature=0.3
-FrontendPhase.PAGES_AUTH          → 16,000 tokens  temperature=0.3
-FrontendPhase.STYLING_INTEGRATION → 16,000 tokens  temperature=0.2
-```
-
-Lower temperature = deterministic config files. Higher temperature = more creative page designs.
-
-### Backend Phases (7 Phases)
-
-```python
-BackendPhase.PROJECT_SETUP  → 12,000 tokens  temperature=0
-BackendPhase.MODELS         → 12,000 tokens  temperature=0
-BackendPhase.ROUTES         → 12,000 tokens  temperature=0
-BackendPhase.CONTROLLERS    → 12,000 tokens  temperature=0
-BackendPhase.SERVICES       → 12,000 tokens  temperature=0
-BackendPhase.MIDDLEWARE     → 12,000 tokens  temperature=0
-BackendPhase.INTEGRATION    → 12,000 tokens  temperature=0
-```
-
-Backend uses temperature=0 for maximum determinism in business logic.
-
-**Parallel backend optimization:**
-When `use_parallel_backend_phases: true`, `CONTROLLERS` and `MIDDLEWARE` phases run concurrently (they have no dependency on each other).
-
-### Testing Phases (4 Phases)
-
-```python
-TestingPhase.UNIT_TESTS          # Pure logic testing
-TestingPhase.COMPONENT_TESTS     # UI rendering tests
-TestingPhase.INTEGRATION_TESTS   # API + database tests  
-TestingPhase.E2E_TESTS           # User journey tests
-```
-
-### Validation Phases (4 Phases)
-
-```python
-ValidationPhase.SYNTAX_CHECK  # Parse for syntax errors
-ValidationPhase.IMPORT_CHECK  # Verify all imports resolve
-ValidationPhase.TYPE_CHECK    # TypeScript type validation
-ValidationPhase.LINT_CHECK    # ESLint/Prettier compliance
-```
-
----
-
-## Workflow & Orchestration Layer
-
-### `workflow/orchestrator.py` — `WorkflowOrchestrator`
-
-The V2 orchestrator is the production-grade replacement for the legacy `workflow_manager.py`. It uses the modular phase executor pattern:
-
-- `workflow_id` — Unique ID per run (enables concurrent workflows)
-- Checkpoint save/load from `CHECKPOINT.json`
-- Parallel full-stack execution (frontend + backend in separate threads)
-- Integration with all core modules: Architecture Enforcer, Production Enforcer, Confidence Scorer, Validation Gates, Contextual Memory, Knowledge Harvester, Error Detector
-
-### `workflow/state_machine.py` — `WorkflowStateMachine`
-
-Implements all valid state transitions. The `is_valid_transition(from_state, to_state)` guard prevents illegal state jumps. `get_resume_phase(last_state)` determines where to restart after a checkpoint recovery.
-
-### `workflow/frontend_phases.py` — `FrontendPhaseExecutor`
-
-Handles execution of all 7 frontend sub-phases including:
-- `detect_tech_stack()` — Auto-detects React/Vue/Angular/Svelte from project plan
-- `detect_multipage_requirement()` — Checks if app needs multiple pages
-- `build_file_structure()` — Builds expected file manifest for validation
-- `build_tech_stack_description()` — Formats tech stack for agent injection
-
-### `workflow/backend_phases.py` — `BackendPhaseExecutor`
-
-Handles execution of all 7 backend sub-phases including:
-- `detect_backend_scope()` — Determines REST API, GraphQL, WebSocket requirements
-
----
-
-## Type System & Result Types
-
-**`core/types.py`** is the canonical source of all shared types.
-
-### `Result[T]` — Functional Error Handling
-
-```python
-@dataclass(frozen=True)
-class Result(Generic[T]):
-    value: Optional[T] = None
-    error: Optional[str] = None
-
-    @property
-    def is_success(self) -> bool: ...
-
-    @classmethod
-    def success(cls, value: T) -> Result[T]: ...
-
-    @classmethod  
-    def failure(cls, error: str) -> Result[T]: ...
-```
-
-All phase executors return `Result[T]` — never raise exceptions directly. This enables clean error propagation without exception handling boilerplate throughout the codebase.
-
-### `WorkflowMetrics` — Session-level telemetry
-
-Tracks total phases, successes, failures, total tokens used, total time elapsed, and per-phase timing breakdown for the full workflow session.
-
-### `WorkflowResult` — Final delivery artifact
-
-Contains the final workflow outcome: success boolean, project path, generated files list, metrics, verification report, and error details if failed.
-
----
-
-## Configuration Reference
-
-**`config.yaml`** controls every aspect of MUMMY's behavior:
-
-```yaml
-system:
-  max_fix_iterations: 5           # Max bug-fix loop iterations
-  confidence_threshold: 0.8       # Min quality score before delivery
-  timeout_per_phase: 300          # Seconds per phase (5 minutes)
-  max_phase_retries: 2            # Retries on phase failure
-  use_multi_phase_frontend: true  # Enable 7-phase frontend generation
-  use_multi_phase_backend: true   # Enable 7-phase backend generation
-  use_parallel_fullstack: true    # Frontend + backend run simultaneously
-  use_parallel_backend_phases: true  # CONTROLLERS + MIDDLEWARE in parallel
-  use_progressive_validation: true   # Validate between phases
-  use_tool_based_generation: true    # Use tool calls for file generation
-
-skills:
-  max_skills_per_agent: 10        # Max skills injected per agent
-  max_content_chars: 2000         # Max chars per skill
-  min_score_threshold: 1.0        # Minimum relevance score
-
-agents:
-  planner:
-    provider: "nvidia"
-    model: "nvidia/nemotron-3-nano-30b-a3b"
-    max_tokens: 16000
-    temperature: 0.5
-  
-  frontend_coding:
-    provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
-    max_tokens: 8000
-    temperature: 0
-  
-  # ... (each agent independently configurable)
-```
-
-**Supported providers:** `nvidia`, `openrouter`, `anthropic`, `openai`
-
----
-
-## CLI Interface
-
-**`cli.py`** provides a Rich-powered terminal interface:
-
-```bash
-# Generate a new project
-mummy build "Build a React task management app with authentication"
-
-# Resume from checkpoint
-mummy build --resume "my-project"
-
-# Specify output directory
-mummy build --output ./my-output "Build a FastAPI REST API"
-
-# Check project status
-mummy status
-
-# View command history
-mummy history
-
-# Validate configuration
-mummy validate-config
-```
-
-**CLI Features:**
-- Project name validation (alphanumeric, hyphens, underscores; 2-50 chars; Windows reserved names blocked)
-- Prompt validation (minimum length, content checks)
-- Command history (last 100 commands, persisted to `~/.mummy_history`)
-- Rich progress panels, spinners, markdown rendering
-- Live file generation display (via `FileGenerationTracker`)
-- Windows UTF-8 compatibility (`sys.stdout` re-wrapped on win32)
-
----
-
-## Artifact Directory Structure
-
-During a build, MUMMY creates the following artifacts alongside your generated project:
-
-```
-<project-root>/
-├── .artifacts/
-│   ├── planning/
-│   │   ├── REQUIREMENTS.md          ← TRD from Requirement Analyst
-│   │   ├── COMPETITIVE_ANALYSIS.md  ← Market scan results
-│   │   └── PROJECT_PLAN.md          ← Master plan from Planner
-│   ├── architecture/
-│   │   ├── ARCHITECTURE.md          ← Frozen architecture spec
-│   │   ├── ARCHITECTURE_FREEZE.json ← SHA-256 hash lock
-│   │   └── TECH_STACK.json          ← Detected tech stack config
-│   ├── design/
-│   │   └── DESIGN_RESEARCH.md       ← UI/UX patterns researched
-│   ├── code_validation/
-│   │   └── VALIDATION_REPORT.md     ← Pre-build file validation
-│   ├── testing/
-│   │   ├── TEST_REPORT.md           ← Test execution results
-│   │   └── BUG_REPORT.md            ← Summarized bugs found
-│   ├── debugging/
-│   │   ├── BUG_ANALYSIS.md          ← Root cause analysis
-│   │   ├── FIX_PLAN.md              ← Ordered fix strategies
-│   │   └── ERRORS_FOUND.md          ← Raw error catalog
-│   ├── verification/
-│   │   └── VERIFICATION_REPORT.md   ← Final intent alignment report
-│   └── CHECKPOINT.json              ← Recovery state
-├── .mummy/
-│   └── memory/
-│       └── memory_index.json        ← Persistent contextual memory
-└── [generated project files]
+└── resonance/
+    ├── contextual_intelligence.json
+    ├── emotional_intent.json
+    ├── design_tokens.json
+    ├── resonance_scores.json
+    └── traceability.json
 ```
 
 ---
 
 ## Technology Support
 
-MUMMY's agents auto-detect and support the following technologies:
+### Frontend Frameworks
+- React + TypeScript
+- Vue 3 + TypeScript
+- Angular + TypeScript
+- Svelte + TypeScript
 
-**Frontend Frameworks:**
-- React (JSX/TSX) + Vite
-- Vue 3 (Composition API)
-- Angular
-- Svelte / SvelteKit
-- Next.js
+### Backend Frameworks
+- Node.js (Express, NestJS)
+- Python (FastAPI, Django)
+- TypeScript (NestJS)
 
-**Backend Frameworks:**
-- NestJS (TypeScript)
-- Express.js
-- FastAPI (Python)
-- Django
-- Flask
-
-**Databases:**
-- PostgreSQL (TypeORM / Prisma / SQLAlchemy)
-- MongoDB (Mongoose)
+### Databases
+- PostgreSQL
 - MySQL
-- SQLite (development)
-- Redis (caching)
+- MongoDB
+- SQLite
 
-**Authentication:**
-- JWT (access + refresh tokens)
-- OAuth 2.0 (Google, GitHub)
-- Passport.js strategies
-- FastAPI OAuth2PasswordBearer
+### UI Libraries
+- Tailwind CSS
+- Shadcn UI
+- Material UI
+- Chakra UI
+- Ant Design
 
-**Testing:**
-- Vitest + Testing Library (frontend)
-- Jest (backend JS/TS)
-- Pytest (Python)
-- Playwright (E2E)
-- Cypress (E2E)
-
-**Deployment & Config:**
-- Docker + docker-compose
-- GitHub Actions CI/CD
-- `.env` environment management
-- ESLint + Prettier
-- TypeScript strict mode
+### Testing
+- Vitest
+- Jest
+- Playwright
+- Pytest
 
 ---
 
 ## Installation & Setup
 
 ### Prerequisites
-
 - Python 3.10+
-- Node.js 18+ (for generated projects)
-- At least one API key (NVIDIA NIM, OpenRouter, Anthropic, or OpenAI)
+- Node.js 18+
+- API keys for AI providers
 
-### Install
+### Installation
 
 ```bash
-git clone <repo-url>
+# Clone the repository
+git clone https://github.com/your-repo/mummy.git
 cd mummy
-pip install -e .
+
+# Install Python dependencies
+pip install -r mummy/requirements.txt
+
+# Install Node.js dependencies (for generated projects)
+npm install -g npm
+
+# Set up environment variables
+cp mummy/.env.example mummy/.env
+# Edit .env with your API keys
 ```
 
-Or with all dependencies:
+### Configuration
 
-```bash
-pip install -r requirements.txt
-```
+Edit `mummy/config.yaml` with your preferred AI providers:
 
-### Configure API Keys
-
-Copy `.env.example` to `.env` and fill in your API keys:
-
-```bash
-cp .env.example .env
-```
-
-```env
-# .env
-NVIDIA_API_KEY=your_nvidia_api_key
-OPENROUTER_API_KEY=your_openrouter_api_key
-ANTHROPIC_API_KEY=your_anthropic_api_key
-OPENAI_API_KEY=your_openai_api_key
-```
-
-At minimum, one provider key is required. NVIDIA NIM is the default provider.
-
-### Validate Setup
-
-```bash
-mummy validate-config
+```yaml
+providers:
+  nvidia:
+    api_key: your_nvidia_api_key
+  anthropic:
+    api_key: your_anthropic_api_key
 ```
 
 ---
 
 ## Usage Examples
 
+### Basic Usage
+
 ```bash
-# Full-stack SaaS app
-mummy build "Build a React + NestJS SaaS project management tool with workspaces, projects, tasks, team members, and Stripe billing"
+# Generate a React SaaS dashboard
+mummy create "Build a React SaaS dashboard with authentication and user management"
+```
 
-# Frontend-only
-mummy build "Build a React frontend only portfolio website with animations, dark mode, and a projects gallery. No backend needed."
+### Advanced Usage
 
-# Backend API only
-mummy build "Build a FastAPI backend only REST API for a social media platform with users, posts, comments, and follow relationships"
+```bash
+# Generate with specific tech stack
+mummy create "Build an e-commerce platform" \
+  --frontend react \
+  --backend nestjs \
+  --database postgresql \
+  --ui shadcn
 
-# Simple dashboard
-mummy build "Build a React analytics dashboard with charts, dark mode, and mock data"
+# Continue from checkpoint
+mummy continue --project ecommerce-dashboard
 
-# Resume interrupted build
-mummy build --resume task-manager-app
+# Debug mode
+mummy create "Build a dashboard" --debug
+```
+
+### Programmatic Usage
+
+```python
+from mummy.workflow import create_workflow
+
+# Create workflow
+workflow = create_workflow(
+    prompt="Build a React SaaS dashboard",
+    config_path="config.yaml"
+)
+
+# Execute
+result = workflow.execute()
+
+# Check result
+if result.status == "complete":
+    print(f"Project created at: {result.project_root}")
 ```
 
 ---
@@ -1417,107 +2462,81 @@ mummy build --resume task-manager-app
 
 ```
 mummy/
-├── agents/                          # 37 agent prompt template files
-│   ├── planner_prompt.txt
-│   ├── architecture_prompt.txt
-│   ├── design_research_prompt.txt
-│   ├── frontend_coding_prompt.txt
-│   ├── backend_coding_prompt.txt
-│   ├── code_validator_prompt.txt
-│   ├── testing_prompt.txt
-│   ├── bug_analysis_prompt.txt
-│   ├── fix_planner_prompt.txt
-│   ├── fixer_prompt.txt
-│   ├── verifier_prompt.txt
-│   ├── readme_generator_prompt.txt
-│   ├── requirement_analyst_prompt.txt
-│   ├── competitive_researcher_prompt.txt
-│   ├── knowledge_harvester_prompt.txt
-│   ├── error_analyzer_prompt.txt
-│   ├── frontend_*_prompt.txt        # Phase-specific frontend prompts
-│   ├── backend_*_prompt.txt         # Phase-specific backend prompts
-│   └── ...
-├── core/                            # Core infrastructure modules (V2)
-│   ├── types.py                     # Canonical type definitions
-│   ├── workflow.py                  # Async workflow engine
-│   ├── ai_interface_v2.py           # Production AI interface
-│   ├── provider_intelligence.py     # Multi-provider routing
-│   ├── skills_manager_v2.py         # Dynamic skills loading
-│   ├── artifact_manager_v2.py       # Artifact persistence
-│   ├── contextual_memory.py         # Persistent memory
-│   ├── knowledge_harvester.py       # Post-build learning
-│   ├── error_detector.py            # Failure analysis
-│   ├── architecture_enforcer.py     # Architecture freeze
-│   ├── production_enforcer.py       # Security scanning
-│   ├── confidence_scorer.py         # Quality scoring
-│   ├── validation_gates.py          # Phase quality gates
-│   ├── streaming_file_extractor.py  # Real-time file extraction
-│   ├── file_generation_tracker.py   # Live generation display
-│   ├── determinism.py               # Build reproducibility
-│   ├── incremental_frontend.py      # Incremental generation
-│   ├── project_validator.py         # Post-gen validation
-│   ├── project_auto_fixer.py        # Automated fix application
-│   ├── config.py                    # Config loading utilities
-│   ├── cache.py                     # Response caching
-│   ├── logging.py                   # Structured logging
-│   ├── template_manager.py          # Starter templates
-│   ├── tool_handler.py              # Tool-call file generation
-│   └── templates/                   # Built-in project templates
-├── workflow/                        # V2 workflow orchestration
-│   ├── orchestrator.py              # Main orchestrator
-│   ├── state_machine.py             # State transition logic
-│   ├── frontend_phases.py           # Frontend phase executor
-│   ├── backend_phases.py            # Backend phase executor
-│   └── __init__.py
-├── resonance/                       # Design intelligence engine
-│   ├── contextual_intelligence.py   # Phase 1: Context extraction
-│   ├── emotional_intent.py          # Phase 2: Intent classification
-│   ├── design_translation.py        # Phase 3: Token mapping
-│   ├── resonance_scorer.py          # Phase 4: Quality scoring
-│   ├── traceability.py              # Phase 5: Audit trail
-│   ├── feedback_loop.py             # Redesign loop
-│   ├── ARCHITECTURE.md
-│   ├── INTEGRATION_PLAN.md
-│   ├── token_registry.json
-│   └── schemas/
-├── workflow_manager.py              # Legacy V1 orchestrator (deprecated)
-├── ai_interface.py                  # Legacy V1 AI interface (deprecated)
-├── artifact_manager.py              # Legacy V1 artifact manager (deprecated)
-├── skills_manager.py                # Legacy V1 skills manager (deprecated)
-├── cli.py                           # CLI entry point
-├── config.yaml                      # Primary configuration
-├── config_v2.yaml                   # V2 configuration
-├── requirements.txt                 # Python dependencies
-├── setup.py                         # Package setup
-├── pyproject.toml                   # Modern package config
-├── design_scraper.py                # Visual design scraping tool
-├── ARCHITECTURE.md                  # System architecture documentation
-├── MIGRATION_PLAN.md                # V1 → V2 migration guide
-├── CRITICAL_FIXES_SUMMARY.md        # Critical bug fix history
-├── FILE_EXTRACTION_FIX_SUMMARY.md   # File extraction improvements
-├── REFACTORING_SUMMARY.md           # Refactoring history
-├── PERFORMANCE_ANALYSIS.md          # Performance benchmarks
-├── IMPROVEMENT_RECOMMENDATIONS.md   # Future roadmap
-├── STARTER_TEMPLATES.md             # Template documentation
-└── tests/                           # Unit + integration tests
-    ├── test_frontend_agent.py
-    ├── test_frontend_e2e.py
-    ├── test_skills_manager.py
-    ├── test_file_parsing.py
-    ├── test_design_quality.py
-    └── test_debug.py
+├── agents/                    # Agent prompt templates
+│   ├── coding/               # Coding agent implementations
+│   ├── *.txt                 # Prompt files (40+)
+│
+├── core/                     # Core infrastructure
+│   ├── appspec/             # AppSpec compiler system
+│   ├── templates/            # Project templates
+│   ├── ai_interface_v2.py   # AI interface
+│   ├── artifact_manager_v2.py
+│   ├── codebase_fixer.py
+│   ├── confidence_scorer.py
+│   ├── domain_contracts.py
+│   ├── enterprise_feature_matrix.py
+│   ├── file_fixer.py
+│   ├── project_validator.py
+│   ├── skills_manager_v2.py
+│   ├── streaming_file_extractor.py
+│   ├── template_manager.py
+│   ├── tool_handler.py
+│   ├── types.py
+│   ├── validation_gates.py
+│   └── workflow_orchestrator.py
+│
+├── resonance/               # Resonance engine
+│   ├── contextual_intelligence.py
+│   ├── design_translation.py
+│   ├── emotional_intent.py
+│   ├── feedback_loop.py
+│   ├── resonance_scorer.py
+│   ├── traceability.py
+│   └── ARCHITECTURE.md
+│
+├── workflow/                # Workflow orchestration
+│   ├── orchestrator.py
+│   ├── state_machine.py
+│   ├── frontend_phases.py
+│   ├── backend_phases.py
+│   ├── phase_dossier.py
+│   ├── phase_iteration.py
+│   └── repo_intelligence.py
+│
+├── plugins/                 # Plugin system
+│   ├── plugin_manager.py
+│   ├── mcp_integration.py
+│   └── domains/
+│
+├── github/                  # GitHub integration
+│   ├── mummy_action/
+│   └── actions/
+│
+├── tests/                   # Test suite
+│   ├── test_*.py
+│
+├── cli.py                   # CLI interface
+├── config.yaml              # Main configuration
+├── config_v2.yaml           # Enhanced configuration
+└── README.md                # This file
 ```
 
 ---
 
-## Architecture Notes
+## License
 
-- **V1 → V2 Migration**: `workflow_manager.py`, `ai_interface.py`, `artifact_manager.py`, and `skills_manager.py` are all deprecated in favor of their equivalents in `core/`. They issue `DeprecationWarning` on import. See `MIGRATION_PLAN.md` for the migration guide.
-- **Parallel Execution**: When `use_parallel_fullstack: true`, frontend and backend agents run in separate threads. Each thread has its own AI interface instance to avoid shared state issues.
-- **Token Management**: Multi-phase generation was specifically introduced to solve the LLM token limit problem. Each phase has a 16,000 token budget (raised from earlier limits to prevent truncation).
-- **Windows Compatibility**: The CLI wraps `sys.stdout` with UTF-8 encoding on win32 to handle Rich's Unicode output correctly.
-- **Caching**: AI responses are cached by SHA-256 hash of the (model, system_prompt, user_message) tuple. Cache is persisted to `.mummy_cache/`.
+See [`LICENSE`](mummy/LICENSE) for details.
 
 ---
 
-*MUMMY is under active development. See `IMPROVEMENT_RECOMMENDATIONS.md` for the planned roadmap and `MIGRATION_PLAN.md` for upgrading from V1 to V2 modules.*
+## Contributing
+
+Contributions are welcome! Please read our contributing guidelines before submitting PRs.
+
+---
+
+## Support
+
+- 📖 Documentation: [docs.mummy.ai](https://docs.mummy.ai)
+- 💬 Discord: [Join our community](https://discord.gg/mummy)
+- 🐛 Issues: [Report bugs](https://github.com/your-repo/mummy/issues)

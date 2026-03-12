@@ -39,12 +39,14 @@ Set up the foundational project configuration files that all other phases depend
 === FILES TO GENERATE ===
 1. package.json - Project dependencies and scripts
 2. tsconfig.json - TypeScript configuration (if TypeScript enabled)
-3. .env.example - Environment variables template
-4. .env - Local environment variables (if needed)
-5. .gitignore - Git ignore patterns for backend
-6. eslint.config.js or .eslintrc.js - Linting configuration
-7. prettier.config.js or .prettierrc - Code formatting configuration
-8. nodemon.json or jest.config.js - Development/testing configuration
+3. Dockerfile - Container image build for backend deployment
+4. .dockerignore - Docker build context exclusions
+5. .env.example - Environment variables template
+6. .env - Local environment variables (if needed)
+7. .gitignore - Git ignore patterns for backend
+8. eslint.config.js or .eslintrc.js - Linting configuration
+9. prettier.config.js or .prettierrc - Code formatting configuration
+10. nodemon.json or jest.config.js - Development/testing configuration
 
 === PACKAGE.JSON REQUIREMENTS ===
 
@@ -267,6 +269,7 @@ Before completing, verify:
 8. Include security packages (helmet, cors)
 9. Include development tools (nodemon/ts-node-dev)
 10. Include testing infrastructure
+11. Include Docker support files when containerization is part of the generated setup
 
 === NEXT PHASE ===
 After this phase, the Architecture Agent will:

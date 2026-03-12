@@ -215,6 +215,88 @@ export default function App() {
         # Check that missing route was detected
         route_mistakes = [m for m in result.mistakes if m.mistake_id == 7]
         assert len(route_mistakes) >= 1
+
+    def test_detect_missing_routes_in_app_router(self, temp_project):
+        """Test detection of missing routes when routing lives in src/router/AppRouter.tsx"""
+        frontend_src = temp_project / 'frontend' / 'src'
+        pages_dir = frontend_src / 'pages' / 'auth'
+        router_dir = frontend_src / 'router'
+        pages_dir.mkdir(parents=True)
+        router_dir.mkdir(parents=True)
+
+        (pages_dir / 'LoginPage.tsx').write_text(
+            'export default function LoginPage() { return <div>Login</div>; }',
+            encoding='utf-8',
+        )
+
+        (router_dir / 'AppRouter.tsx').write_text(
+            """
+import { Routes, Route } from 'react-router-dom';
+import LandingPage from '../pages/LandingPage';
+
+export const AppRouter = () => (
+  <Routes>
+    <Route path="/" element={<LandingPage />} />
+  </Routes>
+);
+""".strip(),
+            encoding='utf-8',
+        )
+
+        validator = ProjectValidator(temp_project)
+        result = validator.validate_all()
+
+        route_mistakes = [m for m in result.mistakes if m.mistake_id == 7]
+        assert len(route_mistakes) >= 1
+
+    def test_detect_frontend_importing_backend_code(self, temp_project):
+        """Frontend files should not import backend implementation files directly."""
+        frontend_src = temp_project / 'frontend' / 'src'
+        backend_src = temp_project / 'backend' / 'src'
+        pages_dir = frontend_src / 'pages'
+        users_dir = backend_src / 'users'
+        pages_dir.mkdir(parents=True)
+        users_dir.mkdir(parents=True)
+
+        (users_dir / 'user.service.ts').write_text(
+            'export class UserService {}',
+            encoding='utf-8',
+        )
+        (pages_dir / 'Home.tsx').write_text(
+            "import { UserService } from '../../../backend/src/users/user.service';\n"
+            "export default function Home() { return <div />; }\n",
+            encoding='utf-8',
+        )
+
+        validator = ProjectValidator(temp_project)
+        result = validator.validate_all()
+
+        boundary_mistakes = [m for m in result.mistakes if m.mistake_id == 13]
+        assert len(boundary_mistakes) >= 1
+
+    def test_allow_shared_types_imports_across_boundary(self, temp_project):
+        """Shared contract imports should not be treated as cross-boundary violations."""
+        frontend_src = temp_project / 'frontend' / 'src'
+        shared_types = temp_project / 'shared-types'
+        pages_dir = frontend_src / 'pages'
+        pages_dir.mkdir(parents=True)
+        shared_types.mkdir(parents=True)
+
+        (shared_types / 'auth.ts').write_text(
+            'export interface LoginRequest { email: string; password: string }\n',
+            encoding='utf-8',
+        )
+        (pages_dir / 'Login.tsx').write_text(
+            "import type { LoginRequest } from '../../../shared-types/auth';\n"
+            "export default function Login() { return <div />; }\n",
+            encoding='utf-8',
+        )
+
+        validator = ProjectValidator(temp_project)
+        result = validator.validate_all()
+
+        boundary_mistakes = [m for m in result.mistakes if m.mistake_id == 13]
+        assert len(boundary_mistakes) == 0
     
     def test_detect_hardcoded_urls(self, temp_project):
         """Test detection of hardcoded API URLs (Mistake #8)"""
@@ -396,6 +478,53 @@ class TestProjectAutoFixer:
             fixed_content = (utils_dir / 'cn.ts').read_text()
             assert 'clsx' in fixed_content
             assert 'twMerge' in fixed_content
+
+    def test_fix_missing_routes_adds_routes_for_generated_pages(self, temp_project):
+        """Test fixing missing routes beyond the hardcoded login-only case."""
+        frontend_src = temp_project / 'frontend' / 'src'
+        pages_dir = frontend_src / 'pages'
+        pages_dir.mkdir(parents=True)
+
+        (pages_dir / 'Home.tsx').write_text('export default function Home() { return <div />; }\n')
+        (pages_dir / 'LoginPage.tsx').write_text('export default function LoginPage() { return <div />; }\n')
+        (pages_dir / 'NotFound.tsx').write_text('export default function NotFound() { return <div />; }\n')
+        (pages_dir / 'index.ts').write_text(
+            "export { default as Home } from './Home'\n"
+            "export { default as Login } from './LoginPage'\n"
+            "export { default as NotFound } from './NotFound'\n",
+            encoding='utf-8',
+        )
+
+        app_file = frontend_src / 'App.tsx'
+        app_file.write_text(
+            "import { BrowserRouter, Routes, Route } from 'react-router-dom';\n"
+            "import { Home } from './pages';\n\n"
+            "export default function App() {\n"
+            "  return (\n"
+            "    <BrowserRouter>\n"
+            "      <Routes>\n"
+            "        <Route path=\"/\" element={<Home />} />\n"
+            "      </Routes>\n"
+            "    </BrowserRouter>\n"
+            "  );\n"
+            "}\n",
+            encoding='utf-8',
+        )
+
+        validator = ProjectValidator(temp_project)
+        result = validator.validate_all()
+
+        fixer = ProjectAutoFixer(temp_project)
+        fix_results = fixer.fix_all(result, mistake_ids={7})
+
+        fix_result = next((f for f in fix_results if f.mistake_id == 7), None)
+        assert fix_result is not None
+        assert fix_result.success
+
+        updated_app = app_file.read_text(encoding='utf-8')
+        assert 'import { Login, NotFound } from \'./pages\';' in updated_app
+        assert '<Route path="/login" element={<Login />} />' in updated_app
+        assert '<Route path="*" element={<NotFound />} />' in updated_app
 
 
 class TestValidationIntegration:

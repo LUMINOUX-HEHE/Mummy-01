@@ -3,10 +3,24 @@
     "template_type": "react-typescript",
     "version": "2.0.0",
     "description": "Minimal React + TypeScript frontend template",
+    "checksum": "dev-react-typescript-starter",
+    "category": "frontend",
+    "tags": ["frontend", "react", "typescript", "vite"],
+    "template_role": "frontend-foundation",
+    "project_profiles": ["solo", "startup", "enterprise"],
     "tech_stack": {
         "frontend_framework": "react",
+        "css_framework": "tailwind",
         "use_typescript": true
     },
+    "features": [
+        "responsive ui",
+        "typescript",
+        "component system",
+        "vite"
+    ],
+    "domain_packs": ["experience_accessibility"],
+    "adapter_packs": ["openapi"],
     "structure": {
         "app/": {
             "layout.tsx": "Root layout",

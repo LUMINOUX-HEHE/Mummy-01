@@ -10,8 +10,11 @@ Contains all frontend generation phase logic including:
 Extracted from workflow_manager.py for single responsibility principle.
 """
 
+import concurrent.futures
+import hashlib
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from datetime import datetime
@@ -21,6 +24,229 @@ from .state_machine import (
     FRONTEND_PHASES_CONFIG,
     WorkflowException,
 )
+from .agent_operating_contract import (
+    build_agent_operating_contract,
+    build_workspace_snapshot,
+)
+from .phase_execution_brief import build_frontend_execution_brief
+from .phase_dossier import write_phase_dossier
+from .phase_todo_batches import build_frontend_phase_todo_batches
+from .phase_iteration import (
+    build_iteration_feedback,
+    evaluate_todo_progress,
+    format_todo_targets,
+    inspect_todo_targets,
+    rebuild_todo_batch_payload,
+)
+from .repo_intelligence import build_repo_intelligence, inspect_repository_files
+
+
+_MARKETING_PATTERNS = [
+    r"\blanding page\b",
+    r"\bmarketing site\b",
+    r"\bportfolio\b",
+    r"\bbrochure\b",
+    r"\bagency site\b",
+    r"\bpersonal website\b",
+    r"\bshowcase\b",
+]
+
+_PRODUCT_PATTERNS = [
+    r"\bdashboard\b",
+    r"\bworkspace\b",
+    r"\bportal\b",
+    r"\badmin panel\b",
+    r"\bkanban\b",
+    r"\bsaas\b",
+    r"\banalytics\b",
+    r"\bsettings\b",
+]
+
+_PAGE_PATTERNS = [
+    r"\bpage\b",
+    r"\bpages\b",
+    r"\bwebsite\b",
+    r"\bsite\b",
+    r"\bscreen\b",
+    r"\bscreens\b",
+    r"\broute\b",
+    r"\broutes\b",
+    r"\bhome\b",
+]
+
+_COMPONENT_ONLY_PATTERNS = [
+    r"\bcomponent library\b",
+    r"\bui kit\b",
+    r"\bdesign system\b",
+]
+
+_LAYOUT_PATTERNS = [
+    r"\blayout\b",
+    r"\bnavigation\b",
+    r"\bnavbar\b",
+    r"\bheader\b",
+    r"\bfooter\b",
+    r"\bsidebar\b",
+]
+
+_AUTH_PATTERNS = [
+    r"\bauth(?:entication)?\b",
+    r"\blogin\b",
+    r"\bsign[ -]?in\b",
+    r"\bregister\b",
+    r"\bsign[ -]?up\b",
+    r"\boauth\b",
+    r"\bsso\b",
+    r"\bforgot password\b",
+    r"\breset password\b",
+    r"\baccount\b",
+    r"\buser profile\b",
+    r"\bprotected route\b",
+    r"\bsession\b",
+]
+
+_MARKETING_PAGE_HINTS = {
+    "About": [r"\babout\b"],
+    "Projects": [r"\bprojects?\b", r"\bwork\b", r"\bcase stud(?:y|ies)\b"],
+    "Services": [r"\bservices?\b"],
+    "Testimonials": [r"\btestimonials?\b", r"\breviews?\b"],
+    "Pricing": [r"\bpricing\b"],
+    "Contact": [r"\bcontact\b"],
+    "Blog": [r"\bblog\b"],
+    "FAQ": [r"\bfaq\b"],
+}
+
+
+def _matches_any(text: str, patterns: List[str]) -> bool:
+    return any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns)
+
+
+def infer_frontend_requirements(
+    project_plan: str,
+    architecture: str = "",
+    design: str = "",
+    is_multipage: bool = False,
+    needs_backend: bool = False,
+) -> Dict[str, Any]:
+    """Infer which frontend phases and page classes are actually required."""
+    combined_text = "\n".join(part for part in [project_plan, architecture, design] if part)
+    normalized = combined_text.lower()
+
+    component_only = _matches_any(normalized, _COMPONENT_ONLY_PATTERNS) and not _matches_any(
+        normalized,
+        _PAGE_PATTERNS + _MARKETING_PATTERNS + _PRODUCT_PATTERNS,
+    )
+    is_marketing = _matches_any(normalized, _MARKETING_PATTERNS) and not _matches_any(
+        normalized,
+        _PRODUCT_PATTERNS,
+    )
+    needs_auth_pages = _matches_any(normalized, _AUTH_PATTERNS)
+
+    requested_auth_pages: List[str] = []
+    if re.search(r"\blogin\b|\bsign[ -]?in\b", normalized, re.IGNORECASE):
+        requested_auth_pages.append("Login")
+    if re.search(r"\bregister\b|\bsign[ -]?up\b", normalized, re.IGNORECASE):
+        requested_auth_pages.append("Register")
+    if re.search(r"\bforgot password\b|\breset password\b", normalized, re.IGNORECASE):
+        requested_auth_pages.append("ForgotPassword")
+    if re.search(r"\bprofile\b|\buser profile\b|\baccount\b", normalized, re.IGNORECASE):
+        requested_auth_pages.append("Profile")
+    if needs_auth_pages and not requested_auth_pages:
+        requested_auth_pages = ["Login", "Register", "Profile", "ForgotPassword"]
+
+    needs_pages_core = not component_only
+    needs_layout = needs_pages_core or _matches_any(normalized, _LAYOUT_PATTERNS)
+    needs_ui_components = needs_pages_core or component_only or _matches_any(normalized, [r"\bcomponent\b", r"\bui\b"])
+
+    marketing_pages: List[str] = []
+    for page_name, patterns in _MARKETING_PAGE_HINTS.items():
+        if _matches_any(normalized, patterns):
+            marketing_pages.append(page_name)
+
+    if is_marketing and not is_multipage:
+        requested_core_pages = ["LandingPage"]
+        page_mode = "single_landing"
+    elif is_marketing and is_multipage:
+        requested_core_pages = marketing_pages or ["Home", "About", "Projects", "Contact"]
+        page_mode = "marketing_multi_page"
+    elif _matches_any(normalized, _PRODUCT_PATTERNS):
+        requested_core_pages = ["Home"]
+        if re.search(r"\bdashboard\b|\banalytics\b|\bworkspace\b|\bportal\b", normalized, re.IGNORECASE):
+            requested_core_pages.append("Dashboard")
+        if re.search(r"\bsettings\b", normalized, re.IGNORECASE):
+            requested_core_pages.append("Settings")
+        if "NotFound" not in requested_core_pages:
+            requested_core_pages.append("NotFound")
+        page_mode = "product_app"
+    elif is_multipage:
+        requested_core_pages = marketing_pages or ["Home", "About", "Contact"]
+        page_mode = "generic_multi_page"
+    else:
+        requested_core_pages = ["Home", "NotFound"]
+        page_mode = "generic_single_page"
+
+    return {
+        "needs_backend": needs_backend,
+        "needs_ui_components": needs_ui_components,
+        "needs_layout": needs_layout,
+        "needs_pages_core": needs_pages_core,
+        "needs_auth_pages": needs_auth_pages,
+        "requested_core_pages": requested_core_pages,
+        "requested_auth_pages": requested_auth_pages,
+        "page_mode": page_mode,
+        "is_marketing_experience": is_marketing,
+    }
+
+
+def determine_frontend_phase_names(requirements: Dict[str, Any]) -> List[str]:
+    """Return the minimal frontend phase list for the inferred requirements."""
+    phase_names = [
+        FrontendPhase.PROJECT_SETUP.value,
+        FrontendPhase.ARCHITECTURE.value,
+    ]
+    if requirements.get("needs_ui_components", True):
+        phase_names.append(FrontendPhase.UI_COMPONENTS.value)
+    if requirements.get("needs_layout", True):
+        phase_names.append(FrontendPhase.LAYOUT.value)
+    if requirements.get("needs_pages_core", True):
+        phase_names.append(FrontendPhase.PAGES_CORE.value)
+    if requirements.get("needs_auth_pages", False):
+        phase_names.append(FrontendPhase.PAGES_AUTH.value)
+    phase_names.append(FrontendPhase.STYLING_INTEGRATION.value)
+    return phase_names
+
+
+def build_pages_core_scope_text(requirements: Dict[str, Any]) -> str:
+    """Build a focused page-generation brief for the core pages phase."""
+    requested_core_pages = requirements.get("requested_core_pages", ["Home", "NotFound"])
+    page_mode = requirements.get("page_mode", "generic_single_page")
+
+    if page_mode == "single_landing":
+        return (
+            "Generate a single standout landing page or portfolio page as the primary surface. "
+            "Do not invent dashboard, settings, admin, login, register, or profile pages unless the prompt explicitly requests them. "
+            "You may include a minimal fallback route only if the routing setup requires it."
+        )
+
+    if page_mode == "marketing_multi_page":
+        pages = ", ".join(requested_core_pages)
+        return (
+            f"Generate only the requested marketing pages: {pages}. "
+            "Do not invent dashboard, settings, admin, or auth pages."
+        )
+
+    pages = ", ".join(requested_core_pages)
+    return f"Generate the requested core pages only: {pages}."
+
+
+def build_pages_auth_scope_text(requirements: Dict[str, Any]) -> str:
+    """Build a focused auth-generation brief for the auth pages phase."""
+    requested_auth_pages = requirements.get("requested_auth_pages", ["Login", "Register", "Profile", "ForgotPassword"])
+    pages = ", ".join(requested_auth_pages)
+    return (
+        f"Generate only the explicitly requested authentication pages: {pages}. "
+        "Do not add extra auth screens that were not requested."
+    )
 
 
 class FrontendPhaseExecutor:
@@ -33,6 +259,23 @@ class FrontendPhaseExecutor:
     Now features vibe-coding-style file-by-file generation display,
     showing each file being created in real-time like modern AI coding platforms.
     """
+    _CONTRACT_ARTIFACT_PATHS = (
+        "planning/APPSPEC.json",
+        "planning/COMPILER_PLAN.json",
+        "testing/CERTIFICATION_RUNTIME_PLAN.json",
+        "planning/LLM_RESTRICTIONS.json",
+        "planning/GENERATION_CONTRACT.json",
+        "planning/TEMPLATE_SCOPE_POLICY.json",
+        "planning/DOMAIN_FEATURE_MANIFEST.json",
+        "contracts/OPENAPI.json",
+        "contracts/GRAPHQL_SCHEMA.graphql",
+        "contracts/PERMISSION_MATRIX.json",
+        "contracts/ENTITY_RELATIONSHIPS.json",
+        "contracts/EVENT_CATALOG.json",
+        "contracts/STORAGE_INTEGRATIONS.json",
+    )
+    _PROMPT_CACHE: Dict[str, str] = {}
+    _PROMPT_CACHE_LOCK = threading.Lock()
     
     def __init__(
         self,
@@ -53,6 +296,9 @@ class FrontendPhaseExecutor:
         self.config = config
         self.timeout_per_phase = timeout_per_phase
         self.all_materialized_files: set = set()
+        self._agents_dir = Path(__file__).parent.parent / "agents"
+        self._contract_context_cache_key: Optional[str] = None
+        self._contract_context_cache_value = ""
         
         # File generation tracker for vibe-coding-style live output
         self.tracker = generation_tracker
@@ -117,6 +363,106 @@ class FrontendPhaseExecutor:
         
         # Track in materialized files set
         self.all_materialized_files.add(relative_path)
+
+    def _build_contract_context_cache_key(self) -> Optional[str]:
+        """Build a stable fingerprint for contract artifacts to avoid re-reading unchanged files."""
+        artifacts_root = getattr(self.artifact_manager, "artifacts_path", None)
+        if not artifacts_root:
+            return None
+
+        fingerprint_parts: List[str] = []
+        for artifact_path in self._CONTRACT_ARTIFACT_PATHS:
+            artifact_file = Path(artifacts_root) / artifact_path
+            if artifact_file.exists():
+                stat = artifact_file.stat()
+                fingerprint_parts.append(
+                    f"{artifact_path}:{stat.st_mtime_ns}:{stat.st_size}"
+                )
+            else:
+                fingerprint_parts.append(f"{artifact_path}:missing")
+        return hashlib.sha256("|".join(fingerprint_parts).encode("utf-8")).hexdigest()
+
+    def _load_prompt_template(self, prompt_filename: str, fallback_prompt: str) -> str:
+        """Load prompt templates once per process to reduce per-phase disk I/O."""
+        prompt_path = self._agents_dir / prompt_filename
+        cache_key = str(prompt_path.resolve())
+
+        with self._PROMPT_CACHE_LOCK:
+            cached_prompt = self._PROMPT_CACHE.get(cache_key)
+        if cached_prompt is not None:
+            return cached_prompt
+
+        if prompt_path.exists():
+            prompt_text = prompt_path.read_text(encoding='utf-8')
+        else:
+            prompt_text = fallback_prompt
+
+        with self._PROMPT_CACHE_LOCK:
+            self._PROMPT_CACHE[cache_key] = prompt_text
+        return prompt_text
+
+    def _read_project_files(self, relative_paths: List[str]) -> Dict[str, str]:
+        """Read project files concurrently for retry prompts and inter-phase handoff."""
+        unique_paths = list(dict.fromkeys(relative_paths))
+        if not unique_paths:
+            return {}
+
+        def _read_one(relative_path: str) -> Optional[tuple[str, str]]:
+            try:
+                full_path = self.project_root / relative_path
+                if not full_path.exists():
+                    return None
+                return relative_path, full_path.read_text(encoding='utf-8')
+            except Exception:
+                return None
+
+        max_workers = min(8, len(unique_paths))
+        if max_workers <= 1:
+            loaded = (_read_one(path) for path in unique_paths)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                loaded = executor.map(_read_one, unique_paths)
+
+        results: Dict[str, str] = {}
+        for item in loaded:
+            if item is not None:
+                rel_path, content = item
+                results[rel_path] = content
+        return results
+
+    def _build_contract_context(self) -> str:
+        """Load contract-first planning artifacts for frontend generation phases."""
+        cache_key = self._build_contract_context_cache_key()
+        if (
+            cache_key is not None
+            and cache_key == self._contract_context_cache_key
+        ):
+            return self._contract_context_cache_value
+
+        sections: List[str] = []
+        for artifact_path in self._CONTRACT_ARTIFACT_PATHS:
+            if not self.artifact_manager.artifact_exists(artifact_path):
+                continue
+            try:
+                content = self.artifact_manager.read_artifact(artifact_path)
+            except Exception:
+                continue
+            sections.append(f"=== {artifact_path} ===\n{content[:2500]}")
+        if not sections:
+            self._contract_context_cache_key = cache_key
+            self._contract_context_cache_value = ""
+            return ""
+
+        contract_context = (
+            "=== CONTRACT-FIRST ARTIFACTS (AUTHORITATIVE) ===\n"
+            "Build UI routes, clients, and screens from these artifacts rather than prose.\n"
+            "Do not invent critical-path UX behavior outside APPSPEC, compiler, and LLM restriction artifacts.\n\n"
+            + "\n\n".join(sections)
+            + "\n\n"
+        )
+        self._contract_context_cache_key = cache_key
+        self._contract_context_cache_value = contract_context
+        return contract_context
     
     def _stream_phase_with_extraction(
         self,
@@ -208,14 +554,8 @@ class FrontendPhaseExecutor:
                 retry_reason = f"model output only READ_FILE operations ({len(read_file_paths)} files) instead of generating code"
                 if read_file_paths:
                     file_contents = []
-                    for rf_path in read_file_paths:
-                        try:
-                            full_path = self.project_root / rf_path
-                            if full_path.exists():
-                                fc = full_path.read_text(encoding='utf-8')
-                                file_contents.append(f"--- {rf_path} ---\n{fc}")
-                        except Exception:
-                            pass
+                    for rf_path, fc in self._read_project_files(read_file_paths).items():
+                        file_contents.append(f"--- {rf_path} ---\n{fc}")
                     if file_contents:
                         extra_context = "\n\nHere are the files you requested:\n\n" + "\n\n".join(file_contents) + "\n\n"
                         print(f"[FRONTEND] Injecting {len(file_contents)} requested file contents into retry prompt")
@@ -376,20 +716,27 @@ class FrontendPhaseExecutor:
             if frontend_api_integration:
                 phase_context["frontend_api_integration"] = frontend_api_integration
         
-        # Execute each phase sequentially - 7 phases for better token management
-        phases = [
-            FrontendPhase.PROJECT_SETUP,
-            FrontendPhase.ARCHITECTURE,
-            FrontendPhase.UI_COMPONENTS,
-            FrontendPhase.LAYOUT,
-            FrontendPhase.PAGES_CORE,
-            FrontendPhase.PAGES_AUTH,
-            FrontendPhase.STYLING_INTEGRATION
-        ]
+        frontend_requirements = infer_frontend_requirements(
+            project_plan=project_plan,
+            architecture=architecture,
+            design=design,
+            is_multipage=is_multipage,
+            needs_backend=needs_backend,
+        )
+        phase_context["frontend_requirements"] = frontend_requirements
+
+        phase_names = determine_frontend_phase_names(frontend_requirements)
+        phases = [FrontendPhase(phase_name) for phase_name in phase_names]
+        phase_context["active_frontend_phases"] = phase_names
+        print(f"[FRONTEND] Active frontend phases: {', '.join(phase_names)}")
         
         for phase in phases:
             phase_display_name = FRONTEND_PHASES_CONFIG[phase]['name']
             print(f"\n[FRONTEND] === Phase: {phase_display_name} ===")
+            phase_context["_phase_progress_callback"] = progress_callback
+            phase_context["_active_phase_index"] = phases.index(phase)
+            phase_context["_active_phase_count"] = len(phases)
+            self._record_phase_plan(phase, phase_context)
             
             # Signal phase start to tracker
             if self.tracker:
@@ -400,6 +747,7 @@ class FrontendPhaseExecutor:
             
             try:
                 phase_result = self._execute_phase(phase, phase_context)
+                phase_result = self._refresh_phase_result_from_disk(phase, phase_result)
                 
                 # Signal phase end to tracker
                 files_count = len(phase_result.get('materialized_files', []))
@@ -413,12 +761,17 @@ class FrontendPhaseExecutor:
                 validation_errors = self._validate_phase(phase, phase_result)
                 if validation_errors:
                     print(f"[FRONTEND] WARNING: Phase {phase.value} validation issues: {'; '.join(validation_errors)}")
+                    self._record_phase_review(phase, phase_result, validation_errors, repaired=False)
+                    self._record_phase_repair(phase, validation_errors, phase_context)
                     self._recover_phase(phase, validation_errors, phase_context)
+                    phase_result = self._refresh_phase_result_from_disk(phase, phase_result)
                     validation_errors = self._validate_phase(phase, phase_result)
                     if validation_errors:
+                        self._record_phase_review(phase, phase_result, validation_errors, repaired=True)
                         raise WorkflowException(
                             f"Frontend {phase.value} phase failed validation after recovery: {'; '.join(validation_errors)}"
                         )
+                self._record_phase_review(phase, phase_result, validation_errors, repaired=bool(validation_errors))
                 
                 # Update context with phase results for next phase
                 phase_context[f"{phase.value}_result"] = phase_result
@@ -447,6 +800,138 @@ class FrontendPhaseExecutor:
         }
     
     def _execute_phase(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Execute a frontend phase across explicit TODO batches."""
+        batch_size = self.config.get("system", {}).get("frontend_todo_batch_size", 6)
+        batch_contexts = self._build_phase_todo_batch_contexts(phase, context, batch_size=batch_size)
+
+        materialized_files: List[str] = []
+        files: Dict[str, str] = {}
+        total_content_length = 0
+        generation_modes: List[str] = []
+        iteration_reports: List[Dict[str, Any]] = []
+        max_iterations = self.config.get("system", {}).get("frontend_phase_iteration_limit", 2)
+
+        for batch_index, batch_context in enumerate(batch_contexts, start=1):
+            merged_context = dict(context)
+            merged_context.update(batch_context)
+            pending_items = list(batch_context.get("todo_items", []))
+            latest_batch_result: Dict[str, Any] = {
+                "materialized_files": [],
+                "files": {},
+                "content_length": 0,
+            }
+            iteration_feedback = ""
+
+            for iteration in range(1, max_iterations + 1):
+                iteration_context = dict(merged_context)
+                iteration_context["phase_iteration"] = {
+                    "current": iteration,
+                    "max": max_iterations,
+                }
+                if pending_items:
+                    iteration_context["todo_items"] = pending_items
+                    iteration_context.update(rebuild_todo_batch_payload(batch_context, pending_items))
+                if iteration_feedback:
+                    iteration_context["iteration_feedback"] = iteration_feedback
+
+                inspection = self._build_phase_repo_inspection(phase, iteration_context)
+                iteration_context["repo_inspection"] = inspection
+
+                self._emit_batch_progress(
+                    phase,
+                    iteration_context,
+                    batch_index=batch_index,
+                    batch_count=len(batch_contexts),
+                    stage="started",
+                )
+                if len(batch_contexts) > 1:
+                    print(f"[FRONTEND] {phase.value}: executing TODO batch {batch_index}/{len(batch_contexts)}")
+                print(
+                    f"[FRONTEND] {phase.value}: inspect -> choose targets -> patch "
+                    f"(iteration {iteration}/{max_iterations})"
+                )
+                if pending_items:
+                    print(
+                        f"[FRONTEND] {phase.value}: chosen targets -> "
+                        f"{', '.join(item['file_path'] for item in pending_items[:5])}"
+                    )
+                inspected_files = inspection.get("inspected_files", [])
+                if inspected_files:
+                    print(
+                        f"[FRONTEND] Repo-aware preflight for {phase.value}: "
+                        f"inspected {len(inspected_files)} files -> {', '.join(inspected_files[:4])}"
+                    )
+
+                before_state = inspect_todo_targets(self.project_root, pending_items)
+                batch_result = self._execute_phase_batch(phase, iteration_context)
+                latest_batch_result = batch_result
+                materialized_files.extend(batch_result.get("materialized_files", []))
+                files.update(batch_result.get("files", {}))
+                total_content_length += batch_result.get("content_length", 0)
+                if batch_result.get("generation_mode"):
+                    generation_modes.append(batch_result["generation_mode"])
+
+                validation = evaluate_todo_progress(
+                    self.project_root,
+                    pending_items,
+                    batch_result.get("materialized_files", []),
+                    before_state,
+                )
+                validation["iteration"] = iteration
+                validation["batch_index"] = batch_index
+                iteration_reports.append(validation)
+                print(f"[FRONTEND] {phase.value}: validate -> {validation['summary']}")
+
+                self._emit_batch_progress(
+                    phase,
+                    iteration_context,
+                    batch_index=batch_index,
+                    batch_count=len(batch_contexts),
+                    stage="completed",
+                )
+
+                if validation["complete"] or not pending_items:
+                    break
+
+                if iteration < max_iterations:
+                    pending_items = validation.get("remaining_items", []) or pending_items
+                    iteration_feedback = build_iteration_feedback(
+                        iteration=iteration,
+                        max_iterations=max_iterations,
+                        validation=validation,
+                    )
+                    print(
+                        f"[FRONTEND] {phase.value}: re-read -> continue with "
+                        f"{len(pending_items)} remaining targets"
+                    )
+                    continue
+
+                if validation["stalled"]:
+                    print(
+                        f"[FRONTEND] {phase.value}: max iterations reached with no target patches; "
+                        "keeping latest result."
+                    )
+                break
+
+        unique_materialized = list(dict.fromkeys(materialized_files))
+        optional_phases = {FrontendPhase.STYLING_INTEGRATION}
+        phase_success = bool(unique_materialized) or phase in optional_phases
+        return {
+            "success": phase_success,
+            "content_length": total_content_length,
+            "materialized_files": unique_materialized,
+            "files": files,
+            "phase": phase.value,
+            "generation_mode": ",".join(dict.fromkeys(generation_modes)) if generation_modes else None,
+            "iteration_reports": iteration_reports,
+            "error": None if phase_success else "No files were generated from AI response",
+        }
+
+    def _execute_phase_batch(
         self,
         phase: FrontendPhase,
         context: Dict[str, Any]
@@ -481,7 +966,7 @@ class FrontendPhaseExecutor:
         if use_tools:
             result = self._execute_phase_with_tools(
                 phase, system_prompt, user_message, agent_config,
-                phase_config, phase_agent_name, tech_stack
+                phase_config, phase_agent_name, tech_stack, context
             )
             if result is not None:
                 return result
@@ -531,6 +1016,7 @@ class FrontendPhaseExecutor:
             "success": phase_success,
             "content_length": len(content),
             "materialized_files": materialized_files,
+            "files": self._read_project_files(materialized_files),
             "phase": phase.value,
             "error": None if phase_success else "No files were generated from AI response"
         }
@@ -543,7 +1029,8 @@ class FrontendPhaseExecutor:
         agent_config: Dict[str, Any],
         phase_config: Dict[str, Any],
         phase_agent_name: str,
-        tech_stack: Dict[str, Any]
+        tech_stack: Dict[str, Any],
+        context: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Execute a frontend phase using tool-based generation (direct file writes).
@@ -561,7 +1048,7 @@ class FrontendPhaseExecutor:
         handler = ToolHandler(
             project_root=self.project_root,
             path_normalizer=normalizer,
-            generation_tracker=self.tracker
+            generation_tracker=self.tracker,
         )
 
         model = agent_config.get('model', 'claude-sonnet-4-20250514')
@@ -588,15 +1075,19 @@ class FrontendPhaseExecutor:
                 return None
             raise
 
-        files_written = response.get('files_written', [])
-        print(f"[FRONTEND] Tool-based generation: {len(files_written)} files written for {phase.value}")
+        touched_files = response.get('touched_files') or response.get('files_written', [])
+        print(
+            f"[FRONTEND] Tool-based generation: {len(touched_files)} touched files "
+            f"for {phase.value} (written={len(response.get('files_written', []))}, "
+            f"patched={len(response.get('files_patched', []))}, read={len(response.get('files_read', []))})"
+        )
 
         # Track materialized files
-        for fp in files_written:
+        for fp in touched_files:
             self.all_materialized_files.add(fp)
 
         optional_phases = {FrontendPhase.STYLING_INTEGRATION}
-        phase_success = len(files_written) > 0 or phase in optional_phases
+        phase_success = len(touched_files) > 0 or phase in optional_phases
 
         if not phase_success:
             print(f"[FRONTEND] WARNING: Tool-based generation produced 0 files for {phase.value}")
@@ -605,7 +1096,8 @@ class FrontendPhaseExecutor:
         return {
             "success": phase_success,
             "content_length": response.get('usage', {}).get('output_tokens', 0),
-            "materialized_files": files_written,
+            "materialized_files": touched_files,
+            "files": self._read_project_files(touched_files),
             "phase": phase.value,
             "error": None if phase_success else "No files generated",
             "generation_mode": "tool_based"
@@ -616,50 +1108,63 @@ class FrontendPhaseExecutor:
         phase: FrontendPhase,
         context: Dict[str, Any]
     ) -> str:
-        """Build system prompt for a specific frontend phase with skills learning"""
-        
-        # Try to load phase-specific prompt file - 7 phases
-        phase_prompt_files = {
-            FrontendPhase.PROJECT_SETUP: "frontend_project_setup_prompt.txt",
-            FrontendPhase.ARCHITECTURE: "frontend_architecture_prompt.txt",
-            FrontendPhase.UI_COMPONENTS: "frontend_ui_components_prompt.txt",
-            FrontendPhase.LAYOUT: "frontend_layout_prompt.txt",
-            FrontendPhase.PAGES_CORE: "frontend_pages_prompt.txt",
-            FrontendPhase.PAGES_AUTH: "frontend_pages_auth_prompt.txt",
-            FrontendPhase.STYLING_INTEGRATION: "frontend_styling_prompt.txt"
-        }
-        
-        prompt_filename = phase_prompt_files.get(phase)
-        prompt_path = Path(__file__).parent.parent / "agents" / prompt_filename
-        
-        if prompt_path.exists():
-            base_prompt = prompt_path.read_text(encoding='utf-8')
-        else:
-            # Fallback to inline prompts
-            base_prompt = """You are a FRONTEND CODING AGENT in the MUMMY multi-agent system.
-You are generating code in PHASES to ensure complete, high-quality output.
+        """Build a Codex-style system prompt for a specific frontend phase."""
 
-IMPORTANT RULES:
-1. Generate COMPLETE, SELF-CONTAINED code - no placeholders
-2. Every import must have a corresponding file
-3. Use the technology stack specified in the context
-4. Follow modern design patterns and best practices
-5. Include proper TypeScript types if TypeScript is enabled
-
-"""
-        
         tech_stack = context.get('tech_stack', {})
         framework = tech_stack.get('frontend_framework', 'vanilla')
         css_framework = tech_stack.get('css_framework', 'custom')
-        
-        tech_context = f"""
 
-=== TECHNOLOGY STACK ===
-Frontend Framework: {framework}
-CSS Framework: {css_framework}
-TypeScript: {tech_stack.get('use_typescript', False)}
-Multipage: {context.get('is_multipage', False)}
-"""
+        phase_objectives = {
+            FrontendPhase.PROJECT_SETUP: (
+                "Create the minimal project foundation for the chosen frontend stack: "
+                "package management, build config, root entry files, env templates, "
+                "and only the scaffolding needed by later phases."
+            ),
+            FrontendPhase.ARCHITECTURE: (
+                "Define the app shell, route structure, provider boundaries, and "
+                "shared type/layout foundations without inventing final page details."
+            ),
+            FrontendPhase.UI_COMPONENTS: (
+                "Implement the reusable UI primitives and utilities that later phases "
+                "will import, with consistent exports and no orphaned dependencies."
+            ),
+            FrontendPhase.LAYOUT: (
+                "Implement layout primitives such as shell, header, sidebar, footer, "
+                "and navigation so page phases can compose them directly."
+            ),
+            FrontendPhase.PAGES_CORE: (
+                "Build only the requested core pages and wire them into the existing "
+                "router and layout system without creating speculative extra screens."
+            ),
+            FrontendPhase.PAGES_AUTH: (
+                "Build only the explicitly requested auth/account surfaces and connect "
+                "them to the existing API/client contracts when they exist."
+            ),
+            FrontendPhase.STYLING_INTEGRATION: (
+                "Finalize cross-app styling, tokens, responsive behavior, and surface "
+                "integration so the generated frontend feels coherent and shippable."
+            ),
+        }
+        tech_context = (
+            f"Frontend Framework: {framework}\n"
+            f"CSS Framework: {css_framework}\n"
+            f"TypeScript: {tech_stack.get('use_typescript', False)}\n"
+            f"Multipage: {context.get('is_multipage', False)}"
+        )
+        repo_snapshot = self._build_phase_workspace_snapshot(phase, context)
+        repo_intelligence = self._build_phase_repo_intelligence(phase, context)
+        base_prompt = build_agent_operating_contract(
+            surface="frontend",
+            phase_name=phase.value,
+            allowed_roots=[self.frontend_subdir],
+            phase_objective=phase_objectives.get(
+                phase,
+                "Implement the requested frontend work without breaking existing structure.",
+            ),
+            tech_summary=tech_context,
+            repo_intelligence=repo_intelligence,
+            repo_snapshot=repo_snapshot,
+        )
         
         # Build context text for skill detection
         context_text = f"{phase.value} {framework} {css_framework} frontend react typescript"
@@ -681,9 +1186,9 @@ Multipage: {context.get('is_multipage', False)}
             max_content_chars=max_content_chars
         )
         if skills_content:
-            return base_prompt + tech_context + f"\n\n{skills_content}"
-        
-        return base_prompt + tech_context
+            return base_prompt + "\nLEARNED SKILLS:\n" + skills_content
+
+        return base_prompt
     
     def _build_phase_task(
         self,
@@ -693,6 +1198,60 @@ Multipage: {context.get('is_multipage', False)}
         """Build user task message for a specific frontend phase"""
         
         task = f"Execute the {FRONTEND_PHASES_CONFIG[phase]['name']} phase.\n\n"
+        contract_context = self._build_contract_context()
+        if contract_context:
+            task += contract_context
+
+        phase_iteration = context.get("phase_iteration", {})
+        if phase_iteration:
+            task += (
+                "=== PHASE ITERATION MODE ===\n"
+                "Follow this loop strictly: inspect -> choose targets -> patch -> validate -> re-read -> continue.\n"
+                f"Current iteration: {phase_iteration.get('current', 1)}/{phase_iteration.get('max', 1)}\n\n"
+            )
+
+        repo_intelligence = self._build_phase_repo_intelligence(phase, context)
+        if repo_intelligence:
+            task += repo_intelligence + "\n"
+
+        repo_inspection = context.get("repo_inspection") or self._build_phase_repo_inspection(phase, context)
+        inspection_text = repo_inspection.get("inspection_text", "")
+        if inspection_text:
+            task += inspection_text + "\n"
+
+        todo_items = context.get("todo_items", [])
+        if todo_items:
+            task += "=== CURRENT EDIT TARGETS ===\n"
+            task += format_todo_targets(todo_items) + "\n\n"
+
+        iteration_feedback = context.get("iteration_feedback", "")
+        if iteration_feedback:
+            task += iteration_feedback.strip() + "\n\n"
+
+        workspace_snapshot = self._build_phase_workspace_snapshot(phase, context)
+        if workspace_snapshot:
+            task += (
+                "=== LIVE FRONTEND WORKSPACE ===\n"
+                f"{workspace_snapshot}\n\n"
+                "=== EXECUTION DISCIPLINE ===\n"
+                "1. Reuse existing files when they already match the required responsibility.\n"
+                "2. Update barrel exports, router registrations, and providers in the same response when affected.\n"
+                "3. Do not create a second app structure (for example both `src/` and `frontend/src/`).\n"
+                "4. Only create files that this phase clearly owns.\n\n"
+            )
+        task += self._build_phase_execution_brief(phase, context)
+        current_phase_todo_batch = context.get("current_phase_todo_batch", "")
+        current_phase_todo = context.get("current_phase_todo", "")
+        if current_phase_todo_batch or current_phase_todo:
+            task += "=== PHASE TODO BATCH ===\n"
+            if current_phase_todo_batch:
+                task += f"{current_phase_todo_batch}\n"
+            if current_phase_todo:
+                task += f"{current_phase_todo}\n\n"
+            task += (
+                "Complete every TODO item in this batch before moving on. "
+                "Do not skip listed targets or create alternate file paths for them.\n\n"
+            )
         
         # Add relevant context for 7 phases
         if phase == FrontendPhase.PROJECT_SETUP:
@@ -704,6 +1263,7 @@ Create package.json, tsconfig.json, vite.config.ts, and .env files.
 Set up path aliases and core dependencies.
 """
         elif phase == FrontendPhase.ARCHITECTURE:
+            frontend_requirements = context.get('frontend_requirements', {})
             task += f"""
 Project Plan:
 {context.get('project_plan', 'Not available')[:2000]}
@@ -712,6 +1272,8 @@ Design Research Summary:
 {context.get('design', 'Not available')[:1500]}
 
 Create the folder structure, routing configuration, App.tsx, and type definitions.
+{build_pages_core_scope_text(frontend_requirements)}
+Only wire the explicitly requested core pages above. Do not invent extra route screens beyond that list.
 """
         elif phase == FrontendPhase.UI_COMPONENTS:
             # Include API integration context if available
@@ -747,24 +1309,26 @@ UI Components Available: Button, Card, Input, Modal, Alert, Loader (from previou
 Generate layout components: Header, Sidebar, Footer, Layout wrapper.
 """
         elif phase == FrontendPhase.PAGES_CORE:
+            frontend_requirements = context.get('frontend_requirements', {})
             task += f"""
 Project Plan:
 {context.get('project_plan', 'Not available')[:2000]}
 
-Generate core pages: Home, Dashboard, Settings, NotFound.
-Use UI components and Layout from previous phases.
+{build_pages_core_scope_text(frontend_requirements)}
+Use UI components and Layout from previous phases when those phases were executed.
 """
         elif phase == FrontendPhase.PAGES_AUTH:
             # CRITICAL: Include API integration for auth pages
             api_contract = context.get('api_contract', '')
             frontend_api_integration = context.get('frontend_api_integration', '')
+            frontend_requirements = context.get('frontend_requirements', {})
             
             task += f"""
 Project Plan:
 {context.get('project_plan', 'Not available')[:1500]}
 
-Generate authentication pages: Login, Register, Profile, ForgotPassword.
-Use UI components and Layout from previous phases.
+{build_pages_auth_scope_text(frontend_requirements)}
+Use UI components and Layout from previous phases when those phases were executed.
 """
             
             # Include API endpoints for auth if available
@@ -817,6 +1381,309 @@ Base URL: http://localhost:3000/api
 """
         
         return task
+
+    def _build_phase_workspace_snapshot(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any],
+    ) -> str:
+        """Summarize the relevant live workspace for a frontend phase."""
+        roots = [self.frontend_subdir]
+        if context.get("api_contract") or context.get("frontend_api_integration"):
+            roots.append("shared-types")
+        return build_workspace_snapshot(self.project_root, roots)
+
+    def _build_phase_repo_intelligence(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any],
+    ) -> str:
+        """Build a repo-wide intelligence dossier for a frontend phase."""
+        roots = [self.frontend_subdir]
+        if (self.project_root / "backend").exists():
+            roots.append("backend")
+        if (
+            (self.project_root / "shared-types").exists()
+            or context.get("api_contract")
+            or context.get("frontend_api_integration")
+        ):
+            roots.append("shared-types")
+
+        preferred_files = [
+            f"{self.frontend_subdir}/package.json",
+            f"{self.frontend_subdir}/tsconfig.json",
+            f"{self.frontend_subdir}/src/main.tsx",
+            f"{self.frontend_subdir}/src/main.ts",
+            f"{self.frontend_subdir}/src/App.tsx",
+            f"{self.frontend_subdir}/src/router/index.tsx",
+            f"{self.frontend_subdir}/src/lib/api.ts",
+            f"{self.frontend_subdir}/src/lib/api-client.ts",
+            f"{self.frontend_subdir}/src/hooks/useAuth.ts",
+            "backend/package.json",
+            "backend/src/main.ts",
+            "backend/src/app.module.ts",
+            "shared-types/src/index.ts",
+            "shared-types/index.ts",
+        ]
+
+        if phase in {
+            FrontendPhase.PAGES_CORE,
+            FrontendPhase.PAGES_AUTH,
+            FrontendPhase.STYLING_INTEGRATION,
+        }:
+            preferred_files.extend(
+                [
+                    f"{self.frontend_subdir}/src/components/layout/Layout.tsx",
+                    f"{self.frontend_subdir}/src/components/ui/index.ts",
+                    f"{self.frontend_subdir}/src/pages/Home.tsx",
+                ]
+            )
+
+        return build_repo_intelligence(
+            self.project_root,
+            focus_roots=roots,
+            preferred_files=preferred_files,
+        )
+
+    def _build_phase_repo_inspection(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Inspect concrete repo files before generating a frontend batch."""
+        roots = [self.frontend_subdir]
+        if (self.project_root / "backend").exists():
+            roots.append("backend")
+        if (
+            (self.project_root / "shared-types").exists()
+            or context.get("api_contract")
+            or context.get("frontend_api_integration")
+        ):
+            roots.append("shared-types")
+
+        preferred_files = [
+            f"{self.frontend_subdir}/package.json",
+            f"{self.frontend_subdir}/src/App.tsx",
+            f"{self.frontend_subdir}/src/main.tsx",
+            f"{self.frontend_subdir}/src/router/index.tsx",
+            f"{self.frontend_subdir}/src/lib/api.ts",
+            f"{self.frontend_subdir}/src/hooks/useAuth.ts",
+            "backend/src/app.module.ts",
+            "backend/src/main.ts",
+            "shared-types/src/index.ts",
+            "shared-types/index.ts",
+        ]
+
+        if phase in {FrontendPhase.PAGES_CORE, FrontendPhase.PAGES_AUTH, FrontendPhase.STYLING_INTEGRATION}:
+            preferred_files.extend(
+                [
+                    f"{self.frontend_subdir}/src/pages/Home.tsx",
+                    f"{self.frontend_subdir}/src/components/layout/Layout.tsx",
+                    f"{self.frontend_subdir}/src/components/ui/index.ts",
+                ]
+            )
+
+        return inspect_repository_files(
+            self.project_root,
+            focus_roots=roots,
+            preferred_files=preferred_files,
+        )
+
+    def _build_phase_execution_brief(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any],
+    ) -> str:
+        """Build a concise execution plan with preferred edit targets."""
+        return build_frontend_execution_brief(
+            self.project_root,
+            self.frontend_subdir,
+            phase.value,
+            context,
+        )
+
+    def _build_phase_todo_batch_contexts(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any],
+        *,
+        batch_size: int,
+    ) -> List[Dict[str, Any]]:
+        """Build explicit TODO batches for the current frontend phase."""
+        return build_frontend_phase_todo_batches(
+            self.project_root,
+            self.frontend_subdir,
+            phase.value,
+            context,
+            batch_size=batch_size,
+        )
+
+    def _record_phase_plan(self, phase: FrontendPhase, context: Dict[str, Any]) -> None:
+        """Persist the plan artifact for a frontend phase."""
+        payload = {
+            "phase": phase.value,
+            "phase_name": FRONTEND_PHASES_CONFIG[phase]["name"],
+            "execution_brief": self._build_phase_execution_brief(phase, context).strip(),
+            "repo_intelligence": self._build_phase_repo_intelligence(phase, context).strip(),
+            "repo_inspection": self._build_phase_repo_inspection(phase, context),
+            "workspace_snapshot": self._build_phase_workspace_snapshot(phase, context).strip(),
+            "active_frontend_phases": context.get("active_frontend_phases", []),
+            "todo_batches": self._build_phase_todo_batch_contexts(
+                phase,
+                context,
+                batch_size=self.config.get("system", {}).get("frontend_todo_batch_size", 6),
+            ),
+        }
+        write_phase_dossier(
+            self.artifact_manager,
+            surface="frontend",
+            phase_name=phase.value,
+            kind="plan",
+            payload=payload,
+        )
+
+    def _emit_batch_progress(
+        self,
+        phase: FrontendPhase,
+        context: Dict[str, Any],
+        *,
+        batch_index: int,
+        batch_count: int,
+        stage: str,
+    ) -> None:
+        """Emit workflow progress events for TODO-batch execution."""
+        callback = context.get("_phase_progress_callback")
+        if not callback:
+            return
+
+        phase_index = int(context.get("_active_phase_index", 0))
+        phase_count = max(1, int(context.get("_active_phase_count", 1)))
+        batch_ratio = batch_index / max(1, batch_count)
+        overall_progress = ((phase_index + batch_ratio) / phase_count) * 100
+        batch_label = context.get(
+            "current_phase_todo_batch",
+            f"TODO batch {batch_index}/{batch_count} containing 0 files",
+        )
+        callback(
+            "frontend_coding",
+            round(overall_progress, 2),
+            f"Frontend {phase.value}: {batch_label} {stage}",
+        )
+
+    def _record_phase_review(
+        self,
+        phase: FrontendPhase,
+        result: Dict[str, Any],
+        validation_errors: List[str],
+        *,
+        repaired: bool,
+    ) -> None:
+        """Persist the review artifact for a frontend phase."""
+        payload = {
+            "phase": phase.value,
+            "phase_name": FRONTEND_PHASES_CONFIG[phase]["name"],
+            "success": result.get("success", False) and not validation_errors,
+            "repaired": repaired,
+            "files_generated": len(result.get("materialized_files", [])),
+            "materialized_files": result.get("materialized_files", []),
+            "validation_errors": validation_errors,
+        }
+        write_phase_dossier(
+            self.artifact_manager,
+            surface="frontend",
+            phase_name=phase.value,
+            kind="review",
+            payload=payload,
+        )
+
+    def _record_phase_repair(
+        self,
+        phase: FrontendPhase,
+        errors: List[str],
+        context: Dict[str, Any],
+    ) -> None:
+        """Persist the repair artifact for a frontend phase."""
+        payload = {
+            "phase": phase.value,
+            "phase_name": FRONTEND_PHASES_CONFIG[phase]["name"],
+            "errors": errors,
+            "execution_brief": self._build_phase_execution_brief(phase, context).strip(),
+            "repo_intelligence": self._build_phase_repo_intelligence(phase, context).strip(),
+            "repo_inspection": self._build_phase_repo_inspection(phase, context),
+            "workspace_snapshot": self._build_phase_workspace_snapshot(phase, context).strip(),
+        }
+        write_phase_dossier(
+            self.artifact_manager,
+            surface="frontend",
+            phase_name=phase.value,
+            kind="repair",
+            payload=payload,
+        )
+
+    def _refresh_phase_result_from_disk(
+        self,
+        phase: FrontendPhase,
+        result: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Refresh phase result after recovery so downstream phases see repaired files."""
+        disk_files = self._collect_phase_files_from_disk(phase)
+        merged = sorted(set(result.get("materialized_files", [])) | set(disk_files))
+        optional_phases = {FrontendPhase.STYLING_INTEGRATION}
+        success = result.get("success", False) or bool(merged) or phase in optional_phases
+        refreshed = dict(result)
+        refreshed["materialized_files"] = merged
+        refreshed["files"] = self._read_project_files(merged)
+        refreshed["success"] = success
+        return refreshed
+
+    def _collect_phase_files_from_disk(self, phase: FrontendPhase) -> List[str]:
+        """Collect canonical files from disk for a frontend phase."""
+        pattern_map = {
+            FrontendPhase.PROJECT_SETUP: [
+                f"{self.frontend_subdir}/package.json",
+                f"{self.frontend_subdir}/tsconfig*.json",
+                f"{self.frontend_subdir}/vite.config.*",
+                f"{self.frontend_subdir}/index.html",
+                f"{self.frontend_subdir}/src/main.*",
+            ],
+            FrontendPhase.ARCHITECTURE: [
+                f"{self.frontend_subdir}/src/App.*",
+                f"{self.frontend_subdir}/src/router/**/*",
+                f"{self.frontend_subdir}/src/providers/**/*",
+            ],
+            FrontendPhase.UI_COMPONENTS: [
+                f"{self.frontend_subdir}/src/components/ui/**/*",
+                f"{self.frontend_subdir}/src/lib/**/*",
+                f"{self.frontend_subdir}/src/utils/**/*",
+            ],
+            FrontendPhase.LAYOUT: [
+                f"{self.frontend_subdir}/src/components/layout/**/*",
+            ],
+            FrontendPhase.PAGES_CORE: [
+                f"{self.frontend_subdir}/src/pages/**/*",
+            ],
+            FrontendPhase.PAGES_AUTH: [
+                f"{self.frontend_subdir}/src/pages/**/*",
+                f"{self.frontend_subdir}/src/hooks/**/*",
+                f"{self.frontend_subdir}/src/contexts/**/*",
+            ],
+            FrontendPhase.STYLING_INTEGRATION: [
+                f"{self.frontend_subdir}/src/styles/**/*",
+                f"{self.frontend_subdir}/src/**/*.css",
+            ],
+        }
+        collected: List[str] = []
+        seen = set()
+        for pattern in pattern_map.get(phase, []):
+            for path in sorted(self.project_root.glob(pattern)):
+                if path.is_dir():
+                    continue
+                normalized = path.relative_to(self.project_root).as_posix()
+                if normalized in seen:
+                    continue
+                seen.add(normalized)
+                collected.append(normalized)
+        return collected
     
     def _build_minimal_styling_context(self, context: Dict[str, Any]) -> str:
         """
@@ -1324,10 +2191,26 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         
         elif phase == FrontendPhase.PAGES_AUTH:
             # Check for auth page files
-            has_auth = any('Login' in f or 'Register' in f or 'Profile' in f for f in materialized)
+            has_auth = any(
+                token in f
+                for f in materialized
+                for token in ('Login', 'Register', 'Profile', 'Forgot', 'Reset')
+            )
             if not has_auth:
                 src_pages = self.frontend_src / 'pages'
-                if not (src_pages / 'Login.tsx').exists() if src_pages.exists() else True:
+                auth_page_exists = False
+                if src_pages.exists():
+                    auth_page_exists = any(
+                        (src_pages / candidate).exists()
+                        for candidate in (
+                            'Login.tsx',
+                            'Register.tsx',
+                            'Profile.tsx',
+                            'ForgotPassword.tsx',
+                            'ResetPassword.tsx',
+                        )
+                    )
+                if not auth_page_exists:
                     errors.append("No auth page components were generated")
         
         elif phase == FrontendPhase.STYLING_INTEGRATION:
@@ -1814,16 +2697,19 @@ export default Login;
             "generated_at": datetime.now().isoformat(),
             "tech_stack": context.get('tech_stack', {}),
             "is_multipage": context.get('is_multipage', False),
+            "active_phases": context.get('active_frontend_phases', []),
             "phases": {},
             "files": []
         }
         
         # Add phase summaries
+        active_phases = set(context.get('active_frontend_phases', []))
         for phase in FrontendPhase:
             phase_result = context.get(f"{phase.value}_result", {})
             manifest["phases"][phase.value] = {
-                "success": phase_result.get("success", False),
-                "files_generated": len(phase_result.get("materialized_files", []))
+                "success": phase_result.get("success", False) if phase.value in active_phases else True,
+                "files_generated": len(phase_result.get("materialized_files", [])),
+                "skipped": phase.value not in active_phases,
             }
         
         # Collect all materialized files

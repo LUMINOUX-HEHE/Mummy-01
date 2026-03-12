@@ -1,0 +1,68 @@
+{
+  "planning/REQUIREMENTS.md": {
+    "type": "planning",
+    "size": 12969,
+    "extension": ".md",
+    "indexed_at": "2026-03-12T18:48:51.412679"
+  },
+  "planning/COMPETITIVE_ANALYSIS.md": {
+    "type": "planning",
+    "size": 10454,
+    "extension": ".md",
+    "indexed_at": "2026-03-12T18:48:56.291728"
+  },
+  "planning/PROJECT_PLAN.md": {
+    "type": "planning",
+    "size": 15891,
+    "extension": ".md",
+    "indexed_at": "2026-03-12T18:49:43.568255"
+  },
+  "architecture/ARCHITECTURE.md": {
+    "type": "architecture",
+    "size": 17494,
+    "extension": ".md",
+    "indexed_at": "2026-03-12T18:49:43.588895"
+  },
+  "architecture/FROZEN.lock": {
+    "type": "architecture",
+    "size": 180,
+    "extension": ".lock",
+    "indexed_at": "2026-03-12T18:49:43.591918"
+  },
+  "design/DESIGN_RESEARCH.md": {
+    "type": "design",
+    "size": 13558,
+    "extension": ".md",
+    "indexed_at": "2026-03-12T18:50:27.487987"
+  },
+  "coding/frontend_coding_agent_run.md": {
+    "type": "coding",
+    "size": 1456,
+    "extension": ".md",
+    "indexed_at": "2026-03-12T19:38:17.420461"
+  },
+  "coding/frontend_coding_agent_run.json": {
+    "type": "coding",
+    "size": 2814,
+    "extension": ".json",
+    "indexed_at": "2026-03-12T19:38:17.425692"
+  },
+  "coding/frontend_coding_agent_run_todo.json": {
+    "type": "coding",
+    "size": 375,
+    "extension": ".json",
+    "indexed_at": "2026-03-12T19:38:17.431887"
+  },
+  "coding/frontend_coding_agent_run_phases.json": {
+    "type": "coding",
+    "size": 1687,
+    "extension": ".json",
+    "indexed_at": "2026-03-12T19:38:17.435094"
+  },
+  "coding/FRONTEND_MANIFEST.json": {
+    "type": "coding",
+    "size": 137,
+    "extension": ".json",
+    "indexed_at": "2026-03-12T19:38:17.438107"
+  }
+}

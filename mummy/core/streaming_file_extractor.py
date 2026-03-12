@@ -27,6 +27,28 @@ import time
 from pathlib import Path
 from typing import Optional, List, Tuple, Set, Callable, Generator
 
+FILE_PATH_PATTERN = r'(?:[a-zA-Z0-9_.-]+[\\/])*[a-zA-Z0-9_.-]+'
+SPECIAL_FILENAMES = {
+    "dockerfile",
+    "makefile",
+    "procfile",
+    "jenkinsfile",
+    "license",
+    "readme",
+    ".dockerignore",
+    ".gitignore",
+    ".npmrc",
+    ".nvmrc",
+    ".prettierrc",
+    ".editorconfig",
+    ".env",
+    ".env.example",
+    ".env.local",
+    ".env.development",
+    ".env.production",
+    ".env.test",
+}
+
 
 class StreamingFileExtractor:
     """
@@ -56,12 +78,14 @@ class StreamingFileExtractor:
         frontend_subdir: str = "frontend",
         is_frontend_phase: bool = False,
         phase_name: str = "",
+        write_guard: Optional[Callable[[str], str]] = None,
     ):
         self.project_root = Path(project_root)
         self.tracker = tracker
-        self.frontend_subdir = frontend_subdir
+        self.frontend_subdir = str(frontend_subdir or "").strip()
         self.is_frontend_phase = is_frontend_phase
         self.phase_name = phase_name
+        self.write_guard = write_guard
         
         # Accumulated content
         self._buffer = ""
@@ -81,10 +105,33 @@ class StreamingFileExtractor:
         self._progress_printed = False
         self._creating_printed = False  # Track if we printed a "Creating..." message recently
 
+    def _uses_root_frontend_workspace(self) -> bool:
+        return self.frontend_subdir in {"", "."}
+
+    def _prefix_frontend_path(self, path: str) -> str:
+        normalized = str(path or "").strip().replace("\\", "/").lstrip("/")
+        if not self.is_frontend_phase or self._uses_root_frontend_workspace():
+            return normalized
+        prefix = f"{self.frontend_subdir}/"
+        return normalized if normalized.startswith(prefix) else f"{prefix}{normalized}"
+
     @staticmethod
     def _strip_think_blocks(text: str) -> str:
         """Remove  latency...  reasoning blocks that some models emit."""
         return re.sub(r' latency[\s\S]*?  \s*', '', text)
+
+    @staticmethod
+    def _looks_like_file_path(path: str) -> bool:
+        normalized = path.strip().replace('\\', '/')
+        if not re.fullmatch(FILE_PATH_PATTERN, normalized):
+            return False
+        if not all(segment not in {'.', '..'} for segment in normalized.split('/') if segment):
+            return False
+
+        leaf = normalized.split('/')[-1]
+        if '.' in leaf:
+            return True
+        return leaf.lower() in SPECIAL_FILENAMES
 
     def feed(self, chunk: str):
         """
@@ -138,17 +185,17 @@ class StreamingFileExtractor:
         # Pattern to detect File: markers in various formats
         file_start_patterns = [
             # HTML comment format: <!-- File: path -->
-            re.compile(r'<!--\s*File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*-->', re.IGNORECASE),
+            re.compile(rf'<!--\s*File:\s*({FILE_PATH_PATTERN})\s*-->', re.IGNORECASE),
             # Block comment format: /* File: path */
-            re.compile(r'/\*\s*File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*\*/', re.IGNORECASE),
+            re.compile(rf'/\*\s*File:\s*({FILE_PATH_PATTERN})\s*\*/', re.IGNORECASE),
             # Line comment format: // File: path or # File: path
-            re.compile(r'(?://|#)\s*File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})', re.IGNORECASE),
+            re.compile(rf'(?://|#)\s*File:\s*({FILE_PATH_PATTERN})', re.IGNORECASE),
             # Markdown format: **File: path** or just the path before code block
-            re.compile(r'(?:\*\s*)?(?:File:\s*)?`?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})`?\s*\n\s*```', re.IGNORECASE),
+            re.compile(rf'(?:\*\s*)?(?:File:\s*)?`?({FILE_PATH_PATTERN})`?\s*\n\s*```', re.IGNORECASE),
             # OPERATION format: OPERATION: WRITE_FILE FILE: path
-            re.compile(r'OPERATION:\s*WRITE_FILE\s+FILE:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})', re.IGNORECASE),
+            re.compile(rf'OPERATION:\s*WRITE_FILE\s+FILE:\s*({FILE_PATH_PATTERN})', re.IGNORECASE),
             # Multi-file format: File: path\n====
-            re.compile(r'File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*\n={2,}', re.IGNORECASE),
+            re.compile(rf'File:\s*({FILE_PATH_PATTERN})\s*\n={{2,}}', re.IGNORECASE),
         ]
         
         for pattern in file_start_patterns:
@@ -157,18 +204,17 @@ class StreamingFileExtractor:
                 
                 # Apply frontend prefix if needed
                 if self.is_frontend_phase:
-                    if not (path.startswith(f'{self.frontend_subdir}/') or 
-                            path.startswith(f'{self.frontend_subdir}\\')):
-                        if path.startswith('src/') or path.startswith('src\\'):
-                            path = f"{self.frontend_subdir}/{path}"
-                        else:
-                            path = f"{self.frontend_subdir}/{path}"
+                    path = self._prefix_frontend_path(path)
+                    if self.write_guard:
+                        guard_reason = self.write_guard(path)
+                        if guard_reason:
+                            continue
                 
                 # FIX: Prevent backend files from being placed inside frontend folder
                 # This prevents the bug where backend code ends up in frontend/backend/
                 normalized_path = path.replace('\\', '/')
                 frontend_prefix = self.frontend_subdir + '/'
-                if normalized_path.startswith(frontend_prefix):
+                if frontend_prefix.strip("/") and normalized_path.startswith(frontend_prefix):
                     # Check if this looks like backend code inside frontend
                     path_after_frontend = normalized_path[len(frontend_prefix):]
                     # Common backend indicators
@@ -188,7 +234,7 @@ class StreamingFileExtractor:
                 if normalized_path.startswith('src/') or normalized_path.startswith('src\\'):
                     # Check if frontend folder exists - if so, redirect to frontend/src/
                     frontend_folder = self.project_root / self.frontend_subdir
-                    if frontend_folder.exists():
+                    if not self._uses_root_frontend_workspace() and frontend_folder.exists():
                         # This is a fullstack project - redirect to frontend/src/
                         path = f"{self.frontend_subdir}/{normalized_path}"
                         print(f"[FIXER] Redirected frontend file from src/ to {path}")
@@ -259,9 +305,7 @@ class StreamingFileExtractor:
             if dir_path:
                 # Apply frontend prefix if needed
                 if self.is_frontend_phase:
-                    if not (dir_path.startswith(f'{self.frontend_subdir}/') or
-                            dir_path.startswith(f'{self.frontend_subdir}\\')):
-                        dir_path = f"{self.frontend_subdir}/{dir_path}"
+                    dir_path = self._prefix_frontend_path(dir_path)
                 try:
                     full_dir = self.project_root / dir_path
                     full_dir.mkdir(parents=True, exist_ok=True)
@@ -319,7 +363,7 @@ class StreamingFileExtractor:
         # Strategy 3: Markdown-style headers: **`path`** or **File: path**
         pattern_markdown = re.compile(
             r'(?:\*{0,2}`?(?:File:\s*)?`?'
-            r'([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,5})'
+            rf'({FILE_PATH_PATTERN})'
             r'`?\*{0,2})\s*:?\s*\n\n?'
             r'```(?:[\w+-]*)?\n'
             r'([\s\S]*?)'
@@ -328,14 +372,13 @@ class StreamingFileExtractor:
         )
         
         # Strategy 4: OPERATION: WRITE_FILE FILE: <path> --- CONTENT:
-        # Used by models like minimax-m2.5
-        # Format: ``` OPERATION: WRITE_FILE FILE: path --- CONTENT: {code}\n```
-        pattern_operation = re.compile(
-            r'```[\t ]*OPERATION:\s*WRITE_FILE\s+FILE:\s*'
-            r'([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})'
-            r'\s*---\s*CONTENT:\s*'
-            r'([\s\S]*?)'
-            r'\n```',
+        # Used by models like minimax-m2.5.
+        # Supports both fenced and unfenced headers, but only extracts when
+        # the block is complete (next operation header or closing ``` present).
+        operation_header = re.compile(
+            r'(?:^|\n)(?:```[\t ]*)?OPERATION:\s*WRITE_FILE\s+FILE:\s*'
+            rf'({FILE_PATH_PATTERN})'
+            r'\s*---\s*CONTENT:?\s*',
             re.IGNORECASE
         )
         
@@ -344,15 +387,15 @@ class StreamingFileExtractor:
         # During streaming: matches completed files (followed by next File: marker).
         # On finalize: also matches last file (followed by closing ```).
         pattern_multifile = re.compile(
-            r'File:\s*([a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10})\s*\n={2,}\n'
+            rf'File:\s*({FILE_PATH_PATTERN})\s*\n={{2,}}\n'
             r'([\s\S]*?)'
-            r'(?=\n\s*File:\s*[a-zA-Z0-9_\-./\\]+\.[a-zA-Z]{1,10}\s*\n={2,}|\n```)',
+            rf'(?=\n\s*File:\s*{FILE_PATH_PATTERN}\s*\n={{2,}}|\n```)',
             re.IGNORECASE
         )
         
         new_end = lookback  # Track how far we've processed
         
-        for pattern in [pattern_inside, pattern_outside, pattern_markdown, pattern_operation, pattern_multifile]:
+        for pattern in [pattern_inside, pattern_outside, pattern_markdown, pattern_multifile]:
             for match in pattern.finditer(search_region):
                 match_end = lookback + match.end()
                 
@@ -377,17 +420,12 @@ class StreamingFileExtractor:
                 path = path.strip()
                 
                 # Validate it looks like a file path
-                if '.' not in path or len(path) < 3:
+                if len(path) < 3 or not self._looks_like_file_path(path):
                     continue
                 
                 # Apply frontend prefix if needed
                 if self.is_frontend_phase:
-                    if not (path.startswith(f'{self.frontend_subdir}/') or 
-                            path.startswith(f'{self.frontend_subdir}\\')):
-                        if path.startswith('src/') or path.startswith('src\\'):
-                            path = f"{self.frontend_subdir}/{path}"
-                        else:
-                            path = f"{self.frontend_subdir}/{path}"
+                    path = self._prefix_frontend_path(path)
                 
                 # Skip if already written (check AFTER prefix normalization)
                 if path in self._written_paths:
@@ -397,6 +435,43 @@ class StreamingFileExtractor:
                 self._write_file(path, content)
                 
                 new_end = max(new_end, match_end)
+
+        operation_matches = list(operation_header.finditer(search_region))
+        for index, match in enumerate(operation_matches):
+            next_start = operation_matches[index + 1].start() if index + 1 < len(operation_matches) else None
+            if next_start is None:
+                trailer = search_region[match.end():]
+                closing_index = trailer.find("\n```")
+                if closing_index == -1:
+                    continue
+                block_end = match.end() + closing_index + len("\n```")
+            else:
+                block_end = next_start
+
+            match_end = lookback + block_end
+            if match_end <= self._processed_up_to:
+                continue
+
+            path = match.group(1)
+            content = search_region[match.end():block_end]
+            content = re.sub(r'^\r?\n', '', content)
+            content = re.sub(r'\r?\n```[\t ]*$', '', content.rstrip())
+
+            if not path or not content:
+                continue
+
+            path = path.strip()
+            if len(path) < 3 or not self._looks_like_file_path(path):
+                continue
+
+            if self.is_frontend_phase:
+                path = self._prefix_frontend_path(path)
+
+            if path in self._written_paths:
+                continue
+
+            self._write_file(path, content)
+            new_end = max(new_end, match_end)
         
         # Update processed position
         if new_end > self._processed_up_to:
@@ -415,6 +490,11 @@ class StreamingFileExtractor:
         content = content.rstrip()  # Final cleanup of whitespace
         
         display_path = rel_path.replace('\\', '/')
+        if self.write_guard:
+            guard_reason = self.write_guard(display_path)
+            if guard_reason:
+                print(f"  ├─ ⚠ Skipped conflicting frontend write {display_path}: {guard_reason}")
+                return
         
         # Clear streaming progress line before file output
         if self._progress_printed:

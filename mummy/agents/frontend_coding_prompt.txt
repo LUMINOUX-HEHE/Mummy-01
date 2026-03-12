@@ -756,8 +756,13 @@ Mobile-First Approach:
      }
    );
 
-   export default apiClient;
-   ```
+    export default apiClient;
+    ```
+
+2. **BOUNDARY RULE** - Frontend must never import backend implementation files:
+    - NEVER import from `backend/`, `backend/src/`, server controllers, services, or repositories
+    - Frontend talks to backend only through HTTP/fetch/axios clients
+    - Shared request/response types may come from `shared-types/` or another explicit shared package only
 
 2. **AUTH SERVICE** - Create authentication service that uses the API:
     ```typescript
@@ -1301,13 +1306,15 @@ Before you write ANYTHING, verify:
 ⚠️ VERIFY THESE BEFORE SUBMITTING OR THE BUILD WILL FAIL!
 
 1. **ROUTE-IMPORT CONSISTENCY**:
-   - Count imports in App.tsx → Count generated page files → MUST MATCH!
-   - If App.tsx has `import Settings from '@/pages/Settings'` → Settings.tsx MUST exist!
+   - Find the actual route host first: `src/router/AppRouter.tsx`, `src/router/index.tsx`, or `src/App.tsx`
+   - Count imports in that route host → Count generated routed page files → MUST MATCH!
+   - If the router imports `SettingsPage` or `Settings`, the corresponding page file MUST exist
    - Common missed pages: Settings, About, Pricing, Admin
 
 2. **BARREL EXPORT FILE**:
-   - If using UI components, src/components/ui/index.ts MUST exist!
-   - It MUST export ALL components used in pages
+   - If using `@/components/ui`, `@/components/layout`, or `@/pages`, the matching `index.ts` MUST exist
+   - Each barrel file MUST export ALL symbols imported from that directory
+   - If you create `Section.tsx` or `LoginPage.tsx`, update the barrel in the same output
 
 3. **CSS VARIABLE DEFINITIONS**:
    - Every `var(--variable-name)` in CSS MUST be defined in globals.css
@@ -1316,6 +1323,7 @@ Before you write ANYTHING, verify:
 4. **EXPORT/IMPORT CONSISTENCY**:
    - Layout uses NAMED export: `export const Layout`
    - Pages use NAMED import: `import { Layout } from '@/components/layout/Layout'`
+   - If importing from `@/components/layout`, `src/components/layout/index.ts` MUST export that symbol
 
 5. **BUTTON VARIANTS**:
    - Only valid variants: primary, secondary, outline, ghost, danger, light

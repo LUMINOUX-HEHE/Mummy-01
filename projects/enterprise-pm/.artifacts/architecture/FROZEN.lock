@@ -1,0 +1,8 @@
+# Architecture Freeze Lock
+project_type: frontend-only
+has_backend: false
+has_database: false
+frontend_framework: react
+css_framework: tailwind
+is_multipage: False
+frozen_at: auto

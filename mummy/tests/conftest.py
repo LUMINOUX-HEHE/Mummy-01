@@ -85,6 +85,7 @@ def sample_config():
             "phase_retry_delay": 5,
             "use_multi_phase_frontend": True,
             "use_multi_phase_backend": True,
+            "use_missing_files_regeneration": False,
         },
         "agents": {
             "planner": {

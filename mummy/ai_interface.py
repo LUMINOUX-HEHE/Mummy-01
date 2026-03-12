@@ -140,6 +140,8 @@ class AIInterface:
         self._max_retries = 3
         self._retry_base_delay = 1.0  # Base delay in seconds
         self._retry_max_delay = 60.0  # Max delay in seconds
+        self._continuation_delay = 0.1  # Keep continuation momentum without hammering providers
+        self._proactive_rate_limit_base_delay = 0.25
         
         # Context window management (EC-AI-008)
         self._context_window_limits = {
@@ -439,7 +441,7 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                 if finish_reason in ['length', 'max_tokens']:
                     print(f"[AI] Response truncated (reason: {finish_reason}). Continuing (attempt {i+1}/{max_continuations})...")
                     # Add a small delay to avoid rate limiting on continuations
-                    time.sleep(0.5)
+                    time.sleep(self._continuation_delay)
                     continue
                 else:
                     # Response complete - log if multiple chunks were needed
@@ -540,7 +542,7 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
             approaching_threshold = int(limit * 0.8)
             if len(timestamps) >= approaching_threshold:
                 # Proactive slowdown - add small delay before hitting limit
-                proactive_delay = 0.5 * (len(timestamps) - approaching_threshold + 1)
+                proactive_delay = self._proactive_rate_limit_base_delay * (len(timestamps) - approaching_threshold + 1)
                 print(f"[AI] Approaching rate limit for {provider} ({len(timestamps)}/{limit}). "
                       f"Adding {proactive_delay:.2f}s proactive delay.")
                 time.sleep(proactive_delay)
@@ -2403,7 +2405,7 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         Call AI model with tool support for direct file generation.
 
         Instead of returning markdown content for regex extraction,
-        this method handles write_file/create_directory tool calls
+        this method handles read_file/patch_file/write_file/create_directory tool calls
         in an agentic loop until the model signals completion.
 
         Args:
@@ -2422,6 +2424,9 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
         Returns:
             Dict with:
                 'files_written': List[str] - paths of files created
+                'files_patched': List[str] - paths of files edited in place
+                'files_read': List[str] - paths of files inspected
+                'touched_files': List[str] - union of created/edited paths
                 'directories_created': List[str] - paths of dirs created
                 'total_tool_calls': int - number of tool calls made
                 'total_api_rounds': int - number of API round trips
@@ -2566,6 +2571,10 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                         "content": result.result
                     })
 
+            if tool_handler.summary.task_completed:
+                print(f"[AI-TOOLS] Anthropic task_complete received after {round_num + 1} rounds")
+                break
+
             # If no tool calls, we're done
             if not tool_results or response.stop_reason == "end_turn":
                 if tool_results:
@@ -2681,6 +2690,7 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
             messages.append(message)
 
             # Execute each tool call and send results back
+            round_results = []
             for tool_call in message.tool_calls:
                 func = tool_call.function
                 try:
@@ -2693,6 +2703,7 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                     arguments=args,
                     tool_use_id=tool_call.id
                 )
+                round_results.append(result)
 
                 # Add tool result to messages
                 messages.append({
@@ -2700,6 +2711,10 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                     "tool_call_id": tool_call.id,
                     "content": result.result
                 })
+
+            if tool_handler.summary.task_completed:
+                print(f"[AI-TOOLS] {provider} task_complete received after {round_num + 1} rounds")
+                break
 
             # If finish_reason indicates we should stop
             if choice.finish_reason == "stop":
@@ -2735,17 +2750,29 @@ Continue NOW with the remaining content (DO NOT repeat the above):"""
                               usage: Dict[str, int]) -> Dict[str, Any]:
         """Build the final response dict from tool execution results"""
         summary = tool_handler.summary
-        print(f"[AI-TOOLS] Generation summary: {len(summary.files_written)} files written, "
-              f"{summary.total_tool_calls} tool calls, {summary.total_api_rounds} API rounds")
+        touched_files = list(dict.fromkeys(list(summary.files_written) + list(summary.files_patched)))
+        print(f"[AI-TOOLS] Generation summary: {len(touched_files)} touched files, "
+              f"{len(summary.files_written)} written, {len(summary.files_patched)} patched, "
+              f"{len(summary.files_read)} read, {summary.total_tool_calls} tool calls, "
+              f"{summary.total_api_rounds} API rounds")
         if summary.errors:
             print(f"[AI-TOOLS] Errors: {summary.errors}")
 
         return {
             "files_written": list(summary.files_written),
+            "files_patched": list(summary.files_patched),
+            "files_read": list(summary.files_read),
+            "touched_files": touched_files,
             "directories_created": list(summary.directories_created),
+            "directories_listed": list(summary.directories_listed),
+            "paths_deleted": list(summary.paths_deleted),
+            "search_queries": list(summary.search_queries),
+            "commands_run": list(summary.commands_run),
             "total_tool_calls": summary.total_tool_calls,
             "total_api_rounds": summary.total_api_rounds,
             "errors": list(summary.errors),
+            "task_completed": bool(summary.task_completed),
+            "completion_summary": summary.completion_summary,
             "text_content": text_content,
             "model": model,
             "usage": usage,

@@ -1,0 +1,54 @@
+{
+  "phases": [
+    {
+      "name": "Discovery",
+      "goal": "Understand the current frontend workspace and locate the right integration points.",
+      "todo": [
+        "scan the frontend workspace for existing files and integration points",
+        "read the relevant frontend files before modifying them"
+      ],
+      "validation": [
+        "Confirm routing, layout, styling, and data entry points before editing."
+      ]
+    },
+    {
+      "name": "Implementation",
+      "goal": "Implement the requested frontend changes with minimal, correct edits.",
+      "todo": [
+        "implement the requested frontend changes"
+      ],
+      "validation": [
+        "Keep components, pages, hooks, and styles coherent within the live frontend workspace.",
+        "Run targeted commands when imports, routes, or types might be broken."
+      ]
+    },
+    {
+      "name": "Validation",
+      "goal": "Run the strongest available checks, fix failures, and leave the workspace in a passing state.",
+      "todo": [
+        "run build, lint, and relevant tests",
+        "fix any validation failures and rerun the affected checks"
+      ],
+      "validation": [
+        "The final workspace should pass build/lint/tests when those commands exist."
+      ]
+    }
+  ],
+  "phase_summaries": [
+    {
+      "name": "Discovery",
+      "status": "FAILED",
+      "summary": "batch 1 failed: [Errno 22] Invalid argument"
+    },
+    {
+      "name": "Implementation",
+      "status": "FAILED",
+      "summary": "batch 1 failed: [Errno 22] Invalid argument"
+    },
+    {
+      "name": "Validation",
+      "status": "FAILED",
+      "summary": "batch 1 failed: [Errno 22] Invalid argument"
+    }
+  ]
+}

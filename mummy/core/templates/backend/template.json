@@ -3,11 +3,26 @@
     "template_type": "nestjs",
     "version": "2.0.0",
     "description": "Minimal NestJS backend template",
+    "checksum": "dev-nestjs-starter",
+    "category": "backend",
+    "tags": ["backend", "nestjs", "typescript", "api"],
+    "template_role": "backend-foundation",
+    "project_profiles": ["startup", "enterprise"],
     "tech_stack": {
         "backend_framework": "nestjs",
         "use_typescript": true,
-        "has_backend": true
+        "has_backend": true,
+        "has_database": true
     },
+    "features": [
+        "rest api",
+        "health checks",
+        "auth",
+        "users",
+        "typescript"
+    ],
+    "domain_packs": ["platform_foundation", "auth_identity"],
+    "adapter_packs": ["openapi"],
     "structure": {
         "src/": {
             "main.ts": "Entry point",

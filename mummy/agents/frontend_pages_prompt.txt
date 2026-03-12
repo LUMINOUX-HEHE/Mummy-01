@@ -66,10 +66,17 @@ TYPICAL PAGES (based on project requirements):
    ```typescript
    import { Layout } from '@/components/layout'
    ```
+   If you import from `@/components/layout`, update `frontend/src/components/layout/index.ts`
+   in the same response so every imported symbol is exported by the barrel.
 
 4. **Hook Imports** - Use named exports:
    ```typescript
    import { useAuth } from '@/hooks/useAuth'
+   ```
+
+5. **Route Registration** - Update the existing router file:
+   ```typescript
+   // Prefer frontend/src/router/AppRouter.tsx when it exists, otherwise update frontend/src/App.tsx
    ```
 
 ═══════════════════════════════════════════════════════════════════════════════
@@ -206,6 +213,8 @@ Before finishing, verify:
 - [ ] All pages import UI components from @/components/ui
 - [ ] All pages use default export
 - [ ] Barrel export file (index.ts) exports all pages
+- [ ] Router file updated for every generated page
+- [ ] Layout barrel exports every symbol imported from @/components/layout
 - [ ] Responsive design for all screen sizes
 
 Generate all page components now using DIRECT FILE OPERATIONS format!

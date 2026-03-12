@@ -122,6 +122,8 @@ FRONTEND API INTEGRATION LAYER REQUIREMENTS:
 - Add loading state management utilities
 - Create API configuration file with base URL and headers
 - Ensure type safety between frontend and backend
+- Do NOT import backend controllers/services/entities directly into frontend files
+- Use HTTP clients plus shared contracts only (`shared-types/` or equivalent shared package)
 
 API CONTRACT REQUIREMENTS:
 - Create a comprehensive API_CONTRACT.json file that defines:

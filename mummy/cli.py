@@ -16,36 +16,26 @@ import json
 import sys
 import io
 import re
+import os
+import shutil
 from datetime import datetime
 from typing import List, Dict, Any
 
-# Set UTF-8 encoding for Windows compatibility
-if sys.platform == 'win32':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
-
-# Use the deprecated WorkflowManager for now as the new WorkflowOrchestrator
-# requires explicit phase registration which is not yet implemented in the CLI
-# TODO: Enable new orchestrator once phase registration is properly implemented
-_USE_NEW_ORCHESTRATOR = False
-
-if _USE_NEW_ORCHESTRATOR:
+# Set UTF-8 encoding for Windows compatibility.
+# Avoid swapping stdio handles when pytest is importing the module.
+if sys.platform == 'win32' and "PYTEST_CURRENT_TEST" not in os.environ and "pytest" not in sys.modules:
     try:
-        from mummy.core.workflow_orchestrator import WorkflowOrchestrator, WorkflowConfig, PhaseConfig, PhaseContext, PhasePriority
-        from mummy.core.types import WorkflowState
-    except ImportError:
-        _USE_NEW_ORCHESTRATOR = False
-        # Fallback to deprecated WorkflowManager (for backward compatibility)
-        try:
-            from mummy.workflow_manager import WorkflowManager
-        except ImportError:
-            from workflow_manager import WorkflowManager
-else:
-    # Use deprecated WorkflowManager
-    try:
-        from mummy.workflow_manager import WorkflowManager
-    except ImportError:
-        from workflow_manager import WorkflowManager
+        if hasattr(sys.stdout, "buffer"):
+            sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+        if hasattr(sys.stderr, "buffer"):
+            sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
+try:
+    from mummy.workflow.orchestrator import WorkflowOrchestrator
+except ImportError:
+    from workflow.orchestrator import WorkflowOrchestrator
 
 # Initialize file generation tracker for live output
 try:
@@ -62,6 +52,11 @@ console = Console(force_terminal=True, legacy_windows=False)
 # Command history (EC-CLI-002)
 _command_history: List[Dict[str, Any]] = []
 _history_file = Path.home() / ".mummy_history"
+
+
+def _build_orchestrator(project_path: Path) -> WorkflowOrchestrator:
+    """Create the active repo-aware workflow orchestrator used by the CLI."""
+    return WorkflowOrchestrator(project_root=str(project_path))
 
 
 def _load_command_history():
@@ -230,6 +225,8 @@ def create(project_name, prompt, output, template, frontend_template, backend_te
             console.print("[yellow]Aborted.[/yellow]")
             _add_to_history("create", {"project_name": project_name, "prompt": prompt[:50]}, "CANCELLED: Project exists")
             return
+        if force:
+            shutil.rmtree(project_path)
     
     project_path.mkdir(parents=True, exist_ok=True)
     
@@ -243,6 +240,39 @@ def create(project_name, prompt, output, template, frontend_template, backend_te
             "PROJECT_DESCRIPTION": prompt[:100],
             "YEAR": str(datetime.now().year)
         }
+        if not template and not (frontend_template and backend_template):
+            from .core.profile_stack_catalog import (
+                detect_project_profile,
+                infer_prompt_execution_scope,
+                resolve_profile_stack,
+            )
+
+            project_profile = detect_project_profile(prompt)
+            prompt_scope = infer_prompt_execution_scope(prompt)
+            if not prompt_scope["needs_backend"]:
+                console.print("[cyan]Frontend-only project: skipping automatic template selection.[/cyan]")
+                frontend_template = None
+                backend_template = None
+            else:
+                stack_resolution = resolve_profile_stack(
+                    user_prompt=prompt,
+                    profile=project_profile,
+                    detected_tech_stack=prompt_scope,
+                )
+                recommendation = template_manager.get_fullstack_template_recommendation(
+                    user_prompt=prompt,
+                    tech_stack=stack_resolution["resolved_stack"],
+                    project_profile=project_profile,
+                )
+                frontend_template = recommendation.get("frontend_template") or frontend_template
+                backend_template = recommendation.get("backend_template") or backend_template
+            if frontend_template and backend_template:
+                console.print(
+                    f"[cyan]Auto-selected templates:[/cyan] {frontend_template} + {backend_template}"
+                )
+            elif frontend_template and not template:
+                template = frontend_template
+                console.print(f"[cyan]Auto-selected template:[/cyan] {template}")
         
         if frontend_template and backend_template:
             # Check if both templates exist
@@ -269,8 +299,14 @@ def create(project_name, prompt, output, template, frontend_template, backend_te
                 return
             
             # Apply template
+            template_target = project_path
+            if getattr(template_metadata, "category", None):
+                if template_metadata.category.value == "frontend":
+                    template_target = project_path / "frontend"
+                elif template_metadata.category.value == "backend":
+                    template_target = project_path / "backend"
             console.print(f"[cyan]Applying template '{template}'...[/cyan]")
-            template_result = template_manager.apply_template(template, project_path, variables)
+            template_result = template_manager.apply_template(template, template_target, variables)
             console.print(f"[green]Template applied: {len(template_result['files_created'])} files created[/green]")
             
     except Exception as e:
@@ -280,18 +316,11 @@ def create(project_name, prompt, output, template, frontend_template, backend_te
     
     # Initialize orchestrator
     try:
-        if _USE_NEW_ORCHESTRATOR:
-            # Use the new optimized WorkflowOrchestrator
-            config = WorkflowConfig(
-                max_parallel_phases=4,
-                enable_parallel_execution=True,
-                enable_checkpointing=True,
-                enable_progress_tracking=True
-            )
-            orchestrator = WorkflowOrchestrator(config)
-        else:
-            # Fallback to deprecated WorkflowManager
-            orchestrator = WorkflowManager(project_root=str(project_path))
+        orchestrator = _build_orchestrator(project_path)
+        if frontend_template:
+            orchestrator._frontend_template = frontend_template
+        if backend_template:
+            orchestrator._backend_template = backend_template
     except Exception as e:
         console.print(f"[red]Failed to initialize workflow orchestrator: {e}[/red]")
         _add_to_history("create", {"project_name": project_name, "prompt": prompt[:50]}, f"FAILED: {str(e)}")
@@ -320,54 +349,10 @@ def create(project_name, prompt, output, template, frontend_template, backend_te
         console.print(f"[cyan]Building project [bold]{project_name}[/bold]...[/cyan]")
     
     try:
-        if _USE_NEW_ORCHESTRATOR:
-            # Use the new optimized workflow orchestrator
-            # Create phase context
-            context = PhaseContext(
-                workflow_id=project_name,
-                project_root=project_path,
-                artifacts_path=project_path / ".artifacts",
-                config={"prompt": prompt, "template": template, 
-                       "frontend_template": frontend_template, "backend_template": backend_template},
-                inputs={"prompt": prompt}
-            )
-            # Execute workflow with all phases
-            result = orchestrator.execute_workflow(
-                workflow_id=project_name,
-                states=[
-                    WorkflowState.PLANNING,
-                    WorkflowState.ARCHITECTURE,
-                    WorkflowState.DESIGN_RESEARCH,
-                    WorkflowState.BACKEND_CODING,
-                    WorkflowState.FRONTEND_CODING,
-                    WorkflowState.CODE_VALIDATION,
-                    WorkflowState.TESTING,
-                    WorkflowState.VERIFICATION
-                ],
-                context=context
-            )
-            # Convert result format to match expected output
-            # Extract actual error message from phase_results
-            actual_error = "Unknown error"
-            if result.get('phase_results'):
-                for phase in result.get('phase_results', []):
-                    if not phase.get('success') and phase.get('error'):
-                        actual_error = phase.get('error', 'Unknown error')
-                        break
-            result = {
-                'status': 'SUCCESS' if result.get('success', False) else 'FAILED',
-                'fix_iterations': result.get('phases_failed', 0),
-                'state_history': result.get('phase_results', []),
-                'error': actual_error
-            }
-        else:
-            # Use deprecated WorkflowManager
-            result = orchestrator.orchestrate(
-                prompt, 
-                template_name=template,
-                frontend_template=frontend_template,
-                backend_template=backend_template
-            )
+        result = orchestrator.orchestrate(
+            prompt,
+            template_name=template,
+        )
     except Exception as e:
         console.print(f"[red]Error during orchestration: {e}[/red]")
         _add_to_history("create", {"project_name": project_name, "prompt": prompt[:50]}, f"FAILED: {str(e)}")
@@ -445,34 +430,13 @@ def resume(project_path):
     
     # Initialize orchestrator
     try:
-        if _USE_NEW_ORCHESTRATOR:
-            config = WorkflowConfig(
-                max_parallel_phases=4,
-                enable_parallel_execution=True,
-                enable_checkpointing=True,
-                enable_progress_tracking=True
-            )
-            orchestrator = WorkflowOrchestrator(config)
-        else:
-            orchestrator = WorkflowManager(project_root=str(project_path))
+        orchestrator = _build_orchestrator(project_path)
     except Exception as e:
         console.print(f"[red]Failed to initialize workflow orchestrator: {e}[/red]")
         return
     
     # Check if checkpoint exists
-    if _USE_NEW_ORCHESTRATOR:
-        # New orchestrator stores checkpoints differently
-        checkpoint_path = project_path / ".mummy" / "checkpoints" / f"{project_path.name}.json"
-        checkpoint = None
-        if checkpoint_path.exists():
-            import json
-            try:
-                with open(checkpoint_path, 'r') as f:
-                    checkpoint = json.load(f)
-            except:
-                pass
-    else:
-        checkpoint = orchestrator.load_checkpoint()
+    checkpoint = orchestrator.load_checkpoint()
     if checkpoint is None:
         console.print("[yellow]No checkpoint found. Starting new workflow...[/yellow]")
         console.print("[red]Resume requires a checkpoint. Use 'create' command for new projects.[/red]")
@@ -502,44 +466,7 @@ def resume(project_path):
         task = progress.add_task("[cyan]Resuming workflow...", total=len(phases))
         
         try:
-            if _USE_NEW_ORCHESTRATOR:
-                # New orchestrator: resume from checkpoint by executing remaining phases
-                completed_states = checkpoint.get('completed_states', [])
-                remaining_states = [s for s in [
-                    WorkflowState.PLANNING,
-                    WorkflowState.ARCHITECTURE,
-                    WorkflowState.DESIGN_RESEARCH,
-                    WorkflowState.BACKEND_CODING,
-                    WorkflowState.FRONTEND_CODING,
-                    WorkflowState.CODE_VALIDATION,
-                    WorkflowState.TESTING,
-                    WorkflowState.VERIFICATION
-                ] if s.value not in completed_states]
-                
-                if remaining_states:
-                    context = PhaseContext(
-                        workflow_id=project_path.name,
-                        project_root=project_path,
-                        artifacts_path=project_path / ".artifacts",
-                        config={"resume": True, "checkpoint": checkpoint},
-                        inputs={}
-                    )
-                    result = orchestrator.execute_workflow(
-                        workflow_id=project_path.name,
-                        states=remaining_states,
-                        context=context
-                    )
-                    result = {
-                        'status': 'SUCCESS' if result.get('success', False) else 'FAILED',
-                        'fix_iterations': result.get('phases_failed', 0),
-                        'state_history': result.get('phase_results', []),
-                        'error': result.get('failed_states', [])
-                    }
-                else:
-                    result = {'status': 'SUCCESS', 'fix_iterations': 0, 'state_history': []}
-            else:
-                # Deprecated WorkflowManager
-                result = orchestrator.resume_from_checkpoint()
+            result = orchestrator.resume_from_checkpoint()
             progress.update(task, completed=len(phases))
         except Exception as e:
             console.print(f"[red]Error during resume: {e}[/red]")

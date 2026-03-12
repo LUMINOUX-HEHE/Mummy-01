@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
+from .profile_stack_catalog import ProjectProfile
+
 
 class TemplateType(Enum):
     """Types of templates available"""
@@ -119,6 +121,11 @@ class TemplateMetadata:
     # For fullstack templates - component templates
     frontend_template: str = ""
     backend_template: str = ""
+    base_template: str = ""
+    project_profiles: List[str] = field(default_factory=list)
+    template_role: str = "generic"
+    domain_packs: List[str] = field(default_factory=list)
+    adapter_packs: List[str] = field(default_factory=list)
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary"""
@@ -144,7 +151,12 @@ class TemplateMetadata:
             "directory_count": self.directory_count,
             "checksum": self.checksum,
             "frontend_template": self.frontend_template,
-            "backend_template": self.backend_template
+            "backend_template": self.backend_template,
+            "base_template": self.base_template,
+            "project_profiles": self.project_profiles,
+            "template_role": self.template_role,
+            "domain_packs": self.domain_packs,
+            "adapter_packs": self.adapter_packs,
         }
     
     @classmethod
@@ -171,7 +183,12 @@ class TemplateMetadata:
             directory_count=data.get("directory_count", 0),
             checksum=data.get("checksum", ""),
             frontend_template=data.get("frontend_template", ""),
-            backend_template=data.get("backend_template", "")
+            backend_template=data.get("backend_template", ""),
+            base_template=data.get("base_template", ""),
+            project_profiles=data.get("project_profiles", []),
+            template_role=data.get("template_role", "generic"),
+            domain_packs=data.get("domain_packs", []),
+            adapter_packs=data.get("adapter_packs", []),
         )
 
 
@@ -215,6 +232,155 @@ class TemplateManager:
         ".mummy_artifacts",
         ".mummy_cache"
     ]
+    PROFILE_TEMPLATE_DEFAULTS = {
+        ProjectProfile.SOLO.value: {
+            "frontend_template": "react-typescript-starter",
+            "backend_template": None,
+        },
+        ProjectProfile.STARTUP.value: {
+            "frontend_template": "react-typescript-starter",
+            "backend_template": "nestjs-starter",
+        },
+        ProjectProfile.ENTERPRISE.value: {
+            "frontend_template": "react-enterprise-shell",
+            "backend_template": "nestjs-enterprise-platform",
+        },
+    }
+    TEMPLATE_SCOPE_RULES = {
+        "react-typescript-starter": {
+            "must_transform": [
+                {
+                    "path": "src/App.tsx",
+                    "reason": "The root app shell must reflect the user's actual product structure and content.",
+                },
+                {
+                    "path": "src/components/sections/Hero.tsx",
+                    "reason": "Starter hero content should not ship unchanged in generated products.",
+                },
+                {
+                    "path": "src/components/sections/Features.tsx",
+                    "reason": "Feature copy must match the prompt instead of the starter defaults.",
+                },
+            ],
+            "safe_prune": [
+                {
+                    "path": "src/components/sections/FolderStructure.tsx",
+                    "retain_if_prompt_mentions_any": [
+                        "folder structure",
+                        "project structure",
+                        "starter template",
+                        "boilerplate",
+                        "template showcase",
+                    ],
+                    "reason": "The starter-only folder-structure section should be removed for product builds.",
+                }
+            ],
+        },
+        "react-enterprise-shell": {
+            "must_transform": [
+                {
+                    "path": "src/App.tsx",
+                    "reason": "The enterprise shell entrypoint must be rewritten to fit the requested product.",
+                },
+                {
+                    "path": "src/screens/dashboard/EnterpriseDashboard.tsx",
+                    "reason": "The stock enterprise dashboard must not remain as the delivered application surface.",
+                },
+            ],
+            "safe_prune": [
+                {
+                    "path": "src/platform/routing/ProtectedRoute.tsx",
+                    "retain_if_prompt_mentions_any": [
+                        "auth",
+                        "login",
+                        "oauth",
+                        "sso",
+                        "rbac",
+                        "permission",
+                        "organization",
+                        "team",
+                        "tenant",
+                        "private route",
+                    ],
+                    "reason": "Unused route-guard scaffold should not remain when auth flows are not requested.",
+                }
+            ],
+        },
+        "react-product-shell": {
+            "must_transform": [
+                {
+                    "path": "src/App.tsx",
+                    "reason": "The frontend product entrypoint must be rewritten to match the requested product shape.",
+                },
+                {
+                    "path": "src/features/product/WorkspaceOverview.tsx",
+                    "reason": "The stock workspace overview should not ship unchanged in the delivered app.",
+                },
+            ],
+            "safe_prune": [],
+        },
+    }
+    TEMPLATE_ROLE_HINTS = {
+        "frontend-foundation": {
+            "positive": [
+                "landing page",
+                "marketing site",
+                "portfolio",
+                "coffee shop",
+                "restaurant",
+                "brochure",
+                "agency site",
+            ],
+            "negative": [
+                "dashboard",
+                "workspace",
+                "admin panel",
+                "portal",
+                "kanban",
+                "saas",
+                "analytics",
+            ],
+        },
+        "frontend-product": {
+            "positive": [
+                "dashboard",
+                "workspace",
+                "admin panel",
+                "portal",
+                "saas",
+                "analytics",
+                "kanban",
+                "settings",
+                "frontend only app",
+                "frontend-only app",
+                "collaboration",
+            ],
+            "negative": [
+                "landing page",
+                "coffee shop",
+                "restaurant website",
+                "portfolio",
+            ],
+        },
+        "frontend-enterprise": {
+            "positive": [
+                "enterprise",
+                "rbac",
+                "sso",
+                "audit",
+                "billing",
+                "organization",
+                "organizations",
+                "team",
+                "multi-tenant",
+            ],
+            "negative": [
+                "coffee shop",
+                "portfolio",
+                "simple landing page",
+            ],
+        },
+    }
     
     def __init__(self, custom_templates_dir: Optional[Path] = None):
         """
@@ -397,26 +563,17 @@ class TemplateManager:
         # Create target directory
         target_dir.mkdir(parents=True, exist_ok=True)
         
-        # Copy template files
         files_created = []
         directories_created = []
-        
-        for item in template_path.iterdir():
-            if item.name == self.MANIFEST_FILE:
-                continue  # Skip manifest file
-            
-            target_item = target_dir / item.name
-            
-            if item.is_dir():
-                if self._should_exclude(item.name):
-                    continue
-                shutil.copytree(item, target_item, ignore=self._get_ignore_patterns())
-                directories_created.append(str(target_item))
-            else:
-                if self._should_exclude(item.name):
-                    continue
-                shutil.copy2(item, target_item)
-                files_created.append(str(target_item))
+        applied_templates: List[str] = []
+        self._apply_template_layer(
+            template_name=template_name,
+            target_dir=target_dir,
+            files_created=files_created,
+            directories_created=directories_created,
+            applied_templates=applied_templates,
+            visited_templates=set(),
+        )
         
         # Apply variable substitutions if provided
         if variables:
@@ -430,7 +587,9 @@ class TemplateManager:
             "target_directory": str(target_dir),
             "files_created": files_created,
             "directories_created": directories_created,
-            "variables_applied": variables or {}
+            "variables_applied": variables or {},
+            "applied_templates": applied_templates,
+            "file_hashes": self._build_file_hashes(target_dir, files_created),
         }
         
         # Save application record
@@ -442,6 +601,296 @@ class TemplateManager:
         print(f"[TEMPLATE] Created {len(files_created)} files and {len(directories_created)} directories")
         
         return application_record
+
+    def _build_file_hashes(self, target_dir: Path, relative_paths: List[str]) -> Dict[str, str]:
+        """Build SHA-256 fingerprints for files materialized from a template."""
+        hashes: Dict[str, str] = {}
+        for relative_path in relative_paths:
+            path_obj = Path(relative_path)
+            file_path = path_obj if path_obj.is_absolute() else target_dir / path_obj
+            if not file_path.exists() or not file_path.is_file():
+                continue
+            try:
+                normalized_path = str(file_path.relative_to(target_dir)).replace("\\", "/")
+            except ValueError:
+                normalized_path = str(path_obj).replace("\\", "/")
+            hashes[normalized_path] = self._calculate_file_checksum(file_path)
+        return hashes
+
+    def _calculate_file_checksum(self, file_path: Path) -> str:
+        """Calculate SHA-256 checksum for a single file."""
+        hasher = hashlib.sha256()
+        with open(file_path, "rb") as handle:
+            while True:
+                chunk = handle.read(8192)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
+    def build_template_scope_policy(
+        self,
+        template_name: str,
+        user_prompt: str,
+        project_scope: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Build a prompt-aware scope policy for a template."""
+        metadata = self.get_template(template_name)
+        rules = self.TEMPLATE_SCOPE_RULES.get(template_name, {})
+        prompt_signals = self._collect_scope_signals(user_prompt, project_scope)
+
+        safe_prune_candidates: List[Dict[str, Any]] = []
+        for candidate in rules.get("safe_prune", []):
+            retain_keywords = [keyword.lower() for keyword in candidate.get("retain_if_prompt_mentions_any", [])]
+            retain = any(keyword in prompt_signals for keyword in retain_keywords)
+            safe_prune_candidates.append(
+                {
+                    "path": candidate["path"],
+                    "retain": retain,
+                    "retain_keywords": retain_keywords,
+                    "reason": candidate.get("reason", ""),
+                }
+            )
+
+        must_transform = [
+            {
+                "path": item["path"],
+                "reason": item.get("reason", ""),
+            }
+            for item in rules.get("must_transform", [])
+        ]
+
+        return {
+            "template_name": template_name,
+            "template_role": metadata.template_role if metadata else "generic",
+            "enabled": bool(must_transform or safe_prune_candidates),
+            "must_transform": must_transform,
+            "safe_prune_candidates": safe_prune_candidates,
+            "prompt_signals": sorted(prompt_signals),
+        }
+
+    def apply_template_scope_policy(self, target_dir: Path, policy: Dict[str, Any]) -> Dict[str, Any]:
+        """Prune safe starter-only files that are clearly outside the requested scope."""
+        pruned_files: List[str] = []
+        skipped_files: List[Dict[str, str]] = []
+        template_record = self._read_template_record(target_dir)
+        template_hashes = self._normalize_file_hashes(target_dir, dict((template_record or {}).get("file_hashes", {})))
+
+        for candidate in policy.get("safe_prune_candidates", []):
+            if candidate.get("retain"):
+                skipped_files.append(
+                    {
+                        "path": candidate["path"],
+                        "reason": "prompt_requested",
+                    }
+                )
+                continue
+
+            relative_path = candidate["path"]
+            file_path = target_dir / relative_path
+            if not file_path.exists() or not file_path.is_file():
+                continue
+
+            template_hash = template_hashes.get(relative_path)
+            current_hash = self._calculate_file_checksum(file_path)
+            if template_hash and current_hash != template_hash:
+                skipped_files.append(
+                    {
+                        "path": relative_path,
+                        "reason": "already_modified",
+                    }
+                )
+                continue
+
+            if self._is_path_referenced(target_dir, relative_path):
+                skipped_files.append(
+                    {
+                        "path": relative_path,
+                        "reason": "still_referenced",
+                    }
+                )
+                continue
+
+            file_path.unlink(missing_ok=True)
+            pruned_files.append(relative_path)
+            self._prune_empty_parents(file_path.parent, target_dir)
+
+        if template_record is not None:
+            template_record["scope_policy"] = {
+                "template_name": policy.get("template_name"),
+                "must_transform": policy.get("must_transform", []),
+                "safe_prune_candidates": policy.get("safe_prune_candidates", []),
+                "prompt_signals": policy.get("prompt_signals", []),
+            }
+            template_record["pruned_files"] = sorted(
+                set(template_record.get("pruned_files", [])) | set(pruned_files)
+            )
+            record_path = target_dir / ".mummy_template.json"
+            with open(record_path, "w", encoding="utf-8") as handle:
+                json.dump(template_record, handle, indent=2)
+
+        return {
+            "template_name": policy.get("template_name"),
+            "pruned_files": pruned_files,
+            "skipped_files": skipped_files,
+            "must_transform": policy.get("must_transform", []),
+            "prompt_signals": policy.get("prompt_signals", []),
+        }
+
+    def _read_template_record(self, target_dir: Path) -> Optional[Dict[str, Any]]:
+        record_path = target_dir / ".mummy_template.json"
+        if not record_path.exists():
+            return None
+        try:
+            with open(record_path, "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except Exception:
+            return None
+
+    def _normalize_file_hashes(self, target_dir: Path, file_hashes: Dict[str, str]) -> Dict[str, str]:
+        normalized: Dict[str, str] = {}
+        for raw_path, checksum in file_hashes.items():
+            path_obj = Path(raw_path)
+            if path_obj.is_absolute():
+                try:
+                    normalized_path = str(path_obj.relative_to(target_dir)).replace("\\", "/")
+                except ValueError:
+                    normalized_path = str(path_obj).replace("\\", "/")
+            else:
+                normalized_path = str(path_obj).replace("\\", "/")
+            normalized[normalized_path] = checksum
+        return normalized
+
+    def _collect_scope_signals(
+        self,
+        user_prompt: str,
+        project_scope: Optional[Dict[str, Any]] = None,
+    ) -> set[str]:
+        signals = {token for token in user_prompt.lower().replace(",", " ").split() if token}
+        signals.add(user_prompt.lower())
+        project_scope = project_scope or {}
+        for key in ("project_profile",):
+            value = project_scope.get(key)
+            if value:
+                signals.add(str(value).lower())
+        for collection_key in ("unsupported_requests",):
+            for item in project_scope.get(collection_key, []) or []:
+                signals.add(str(item).lower())
+        supported = project_scope.get("supported_stack_resolution", {}) or {}
+        for collection_key in ("required_integrations", "required_subsystems"):
+            for item in supported.get(collection_key, []) or []:
+                signals.add(str(item).lower())
+        for key, value in (supported.get("requested_variants", {}) or {}).items():
+            signals.add(str(key).lower())
+            signals.add(str(value).lower())
+        return signals
+
+    def _is_path_referenced(self, target_dir: Path, relative_path: str) -> bool:
+        file_path = target_dir / relative_path
+        if not file_path.exists():
+            return False
+        stem = file_path.stem
+        import_hint = relative_path.replace("\\", "/").rsplit(".", 1)[0]
+        tokens = {stem, import_hint.split("/")[-1]}
+        for candidate in target_dir.rglob("*"):
+            if not candidate.is_file() or candidate == file_path:
+                continue
+            if candidate.suffix.lower() not in {".ts", ".tsx", ".js", ".jsx"}:
+                continue
+            try:
+                content = candidate.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            if any(token and token in content for token in tokens):
+                return True
+        return False
+
+    def _prune_empty_parents(self, directory: Path, boundary: Path) -> None:
+        current = directory
+        while current != boundary and current.exists():
+            try:
+                current.rmdir()
+            except OSError:
+                break
+            current = current.parent
+
+    def _apply_template_layer(
+        self,
+        template_name: str,
+        target_dir: Path,
+        files_created: List[str],
+        directories_created: List[str],
+        applied_templates: List[str],
+        visited_templates: set[str],
+    ) -> None:
+        """Apply a template, expanding any declared base template first."""
+        if template_name in visited_templates:
+            raise ValueError(f"Circular template inheritance detected: {template_name}")
+        visited_templates.add(template_name)
+
+        template_path = self.get_template_path(template_name)
+        if not template_path:
+            raise ValueError(f"Template not found: {template_name}")
+
+        metadata = self.get_template(template_name)
+        if not metadata:
+            raise ValueError(f"Template metadata not found: {template_name}")
+
+        if metadata.base_template:
+            self._apply_template_layer(
+                template_name=metadata.base_template,
+                target_dir=target_dir,
+                files_created=files_created,
+                directories_created=directories_created,
+                applied_templates=applied_templates,
+                visited_templates=visited_templates,
+            )
+
+        if not self._verify_template_integrity(template_path, metadata):
+            raise ValueError(f"Template integrity check failed: {template_name}")
+
+        self._copy_template_contents(template_path, target_dir, files_created, directories_created)
+        applied_templates.append(template_name)
+
+    def _copy_template_contents(
+        self,
+        template_path: Path,
+        target_dir: Path,
+        files_created: List[str],
+        directories_created: List[str],
+    ) -> None:
+        """Copy template files into the target, merging directories when needed."""
+        for item in template_path.iterdir():
+            if item.name == self.MANIFEST_FILE or self._should_exclude(item.name):
+                continue
+            target_item = target_dir / item.name
+            if item.is_dir():
+                self._copy_tree(item, target_item, files_created, directories_created)
+            else:
+                target_item.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target_item)
+                files_created.append(str(target_item))
+
+    def _copy_tree(
+        self,
+        source_dir: Path,
+        target_dir: Path,
+        files_created: List[str],
+        directories_created: List[str],
+    ) -> None:
+        """Recursively merge a source directory into an existing target directory."""
+        target_dir.mkdir(parents=True, exist_ok=True)
+        directories_created.append(str(target_dir))
+        for item in source_dir.iterdir():
+            if self._should_exclude(item.name):
+                continue
+            target_item = target_dir / item.name
+            if item.is_dir():
+                self._copy_tree(item, target_item, files_created, directories_created)
+            else:
+                target_item.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target_item)
+                files_created.append(str(target_item))
     
     def _should_exclude(self, name: str) -> bool:
         """Check if a file/directory should be excluded"""
@@ -744,8 +1193,13 @@ class TemplateManager:
         print(f"[TEMPLATE] Deleted template '{template_name}'")
         return True
     
-    def get_template_recommendation(self, user_prompt: str, 
-                                    tech_stack: Dict[str, Any]) -> Optional[str]:
+    def get_template_recommendation(
+        self,
+        user_prompt: str,
+        tech_stack: Dict[str, Any],
+        category: Optional[TemplateCategory] = None,
+        project_profile: Optional[str] = None,
+    ) -> Optional[str]:
         """
         Get a recommended template based on user prompt and detected tech stack.
         
@@ -763,7 +1217,15 @@ class TemplateManager:
         best_score = 0
         
         for name, metadata in templates.items():
-            score = self._calculate_template_score(metadata, tech_stack, user_prompt)
+            if category and metadata.category != category:
+                continue
+            score = self._calculate_template_score(
+                metadata,
+                tech_stack,
+                user_prompt,
+                project_profile=project_profile,
+                category=category,
+            )
             if score > best_score:
                 best_score = score
                 best_match = name
@@ -774,16 +1236,31 @@ class TemplateManager:
         
         return None
     
-    def _calculate_template_score(self, metadata: TemplateMetadata, 
-                                  tech_stack: Dict[str, Any],
-                                  user_prompt: str) -> float:
+    def _calculate_template_score(
+        self,
+        metadata: TemplateMetadata,
+        tech_stack: Dict[str, Any],
+        user_prompt: str,
+        project_profile: Optional[str] = None,
+        category: Optional[TemplateCategory] = None,
+    ) -> float:
         """Calculate how well a template matches the requirements"""
         score = 0.0
-        max_score = 5.0
+        max_score = 8.0
+        prompt_lower = user_prompt.lower()
+
+        if category and metadata.category == category:
+            score += 1.0
+        if project_profile and project_profile in metadata.project_profiles:
+            score += 2.0
         
         # Frontend framework match (2 points)
         if metadata.frontend_framework == tech_stack.get('frontend_framework', 'vanilla'):
             score += 2.0
+
+        # Backend framework match (1.5 points)
+        if metadata.backend_framework and metadata.backend_framework == tech_stack.get('backend_framework', ''):
+            score += 1.5
         
         # CSS framework match (1 point)
         if metadata.css_framework == tech_stack.get('css_framework', 'custom'):
@@ -800,8 +1277,68 @@ class TemplateManager:
         # Database match (0.5 points)
         if metadata.has_database == tech_stack.get('needs_database', False):
             score += 0.5
+
+        role_hints = self.TEMPLATE_ROLE_HINTS.get(metadata.template_role, {})
+        for phrase in role_hints.get("positive", []):
+            if phrase in prompt_lower:
+                score += 0.3
+        for phrase in role_hints.get("negative", []):
+            if phrase in prompt_lower:
+                score -= 0.35
+
+        for feature in metadata.features:
+            if feature.lower() in prompt_lower:
+                score += 0.2
+        for domain_pack in metadata.domain_packs:
+            if domain_pack.replace("_", " ").lower() in prompt_lower:
+                score += 0.15
+        for adapter_pack in metadata.adapter_packs:
+            if adapter_pack.lower() in prompt_lower:
+                score += 0.15
         
         return score / max_score
+
+    def get_fullstack_template_recommendation(
+        self,
+        user_prompt: str,
+        tech_stack: Dict[str, Any],
+        project_profile: str,
+    ) -> Dict[str, Any]:
+        """Recommend a frontend/backend template pair bounded by project profile."""
+        default_pair = self.PROFILE_TEMPLATE_DEFAULTS.get(
+            project_profile,
+            self.PROFILE_TEMPLATE_DEFAULTS[ProjectProfile.SOLO.value],
+        )
+        needs_frontend = tech_stack.get("needs_frontend", True)
+        needs_backend = tech_stack.get("needs_backend", False)
+        frontend_template = default_pair.get("frontend_template")
+        backend_template = default_pair.get("backend_template")
+
+        recommended_frontend = None
+        if needs_frontend:
+            recommended_frontend = self.get_template_recommendation(
+                user_prompt=user_prompt,
+                tech_stack=tech_stack,
+                category=TemplateCategory.FRONTEND,
+                project_profile=project_profile,
+            ) or frontend_template
+
+        recommended_backend = None
+        if needs_backend:
+            recommended_backend = self.get_template_recommendation(
+                user_prompt=user_prompt,
+                tech_stack=tech_stack,
+                category=TemplateCategory.BACKEND,
+                project_profile=project_profile,
+            ) or backend_template
+
+        return {
+            "project_profile": project_profile,
+            "frontend_template": recommended_frontend,
+            "backend_template": recommended_backend,
+            "auto_apply_fullstack": bool(recommended_frontend and recommended_backend),
+            "auto_apply_frontend_only": bool(recommended_frontend and not recommended_backend),
+        }
     
     def apply_fullstack_templates(
         self,

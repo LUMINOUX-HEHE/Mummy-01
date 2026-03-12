@@ -1,0 +1,9 @@
+{
+  "todo": [
+    "Discovery: scan the frontend workspace for existing files and integration points",
+    "Discovery: read the relevant frontend files before modifying them",
+    "Implementation: implement the requested frontend changes",
+    "Validation: run build, lint, and relevant tests",
+    "Validation: fix any validation failures and rerun the affected checks"
+  ]
+}

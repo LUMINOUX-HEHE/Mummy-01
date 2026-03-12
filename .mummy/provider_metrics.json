@@ -169,17 +169,17 @@
     "consecutive_failures": 5
   },
   "openrouter:meta-llama/llama-3.3-70b-instruct:free": {
-    "total_requests": 84,
+    "total_requests": 86,
     "successful_requests": 52,
-    "failed_requests": 32,
+    "failed_requests": 34,
     "total_tokens": 1131490,
     "total_latency_ms": 1991840,
     "min_latency_ms": 0,
     "max_latency_ms": 0,
     "last_request_time": 1771303437.5734768,
-    "last_error_time": 1772640716.828629,
+    "last_error_time": 1773322691.0283885,
     "last_error_msg": "OpenRouter API call failed: Error code: 429 - {'error': {'message': 'Provider returned error', 'code': 429, 'metadata': {'raw': 'meta-llama/llama-3.3-70b-instruct:free is temporarily rate-limited upst",
-    "consecutive_failures": 14
+    "consecutive_failures": 16
   },
   "openrouter:mistralai/mistral-small-24b-instruct-2501:free": {
     "total_requests": 4,
@@ -559,14 +559,14 @@
     "consecutive_failures": 0
   },
   "nvidia:minimaxai/minimax-m2.5": {
-    "total_requests": 140,
-    "successful_requests": 139,
+    "total_requests": 151,
+    "successful_requests": 150,
     "failed_requests": 1,
-    "total_tokens": 2543049,
-    "total_latency_ms": 16032083,
+    "total_tokens": 2758555,
+    "total_latency_ms": 16510256,
     "min_latency_ms": 1107,
     "max_latency_ms": 1143883,
-    "last_request_time": 1772707340.1890326,
+    "last_request_time": 1773304296.156977,
     "last_error_time": 1772602203.6172974,
     "last_error_msg": "API call failed after 3 retries: NVIDIA API call failed: The read operation timed out\n\nTraceback:\nTraceback (most recent call last):\n  File \"C:\\Users\\Sahil\\AppData\\Local\\Programs\\Python\\Python310\\lib\\",
     "consecutive_failures": 0
@@ -583,5 +583,44 @@
     "last_error_time": 0,
     "last_error_msg": "",
     "consecutive_failures": 0
+  },
+  "nvidia:openai/gpt-oss-120b": {
+    "total_requests": 53,
+    "successful_requests": 53,
+    "failed_requests": 0,
+    "total_tokens": 537896,
+    "total_latency_ms": 1846409,
+    "min_latency_ms": 7757,
+    "max_latency_ms": 112154,
+    "last_request_time": 1773321627.4799595,
+    "last_error_time": 0,
+    "last_error_msg": "",
+    "consecutive_failures": 0
+  },
+  "nvidia:mistralai/devstral-2-123b-instruct-2512": {
+    "total_requests": 3,
+    "successful_requests": 3,
+    "failed_requests": 0,
+    "total_tokens": 8922,
+    "total_latency_ms": 16730,
+    "min_latency_ms": 1938,
+    "max_latency_ms": 9292,
+    "last_request_time": 1773304301.683789,
+    "last_error_time": 0,
+    "last_error_msg": "",
+    "consecutive_failures": 0
+  },
+  "nvidia:qwen/qwen3.5-122b-a10b": {
+    "total_requests": 2,
+    "successful_requests": 1,
+    "failed_requests": 1,
+    "total_tokens": 390,
+    "total_latency_ms": 1733,
+    "min_latency_ms": 1733,
+    "max_latency_ms": 1733,
+    "last_request_time": 1773303042.4895575,
+    "last_error_time": 1773324497.3928072,
+    "last_error_msg": "[Errno 22] Invalid argument",
+    "consecutive_failures": 1
   }
 }

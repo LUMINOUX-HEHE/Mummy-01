@@ -12,6 +12,7 @@ system:
   use_multi_phase_frontend: true
   use_multi_phase_backend: true
   use_multi_phase_testing: true
+  use_missing_files_regeneration: false
   # Incremental file-by-file generation (alternative to multi-phase)
   use_incremental_frontend: false
   # Progressive validation
@@ -26,6 +27,10 @@ system:
   use_optimized_prompts: true
   # Code review
   use_code_review: true
+  # Main coding phases are enabled by default and routed through autonomous agents.
+  enable_backend_coding: true
+  enable_frontend_coding: true
+  use_autonomous_coding_agents: true
   # Tool-based file generation (replaces markdown extraction)
   # When enabled, agents use write_file/create_directory tool calls
   # instead of outputting code in markdown blocks for regex extraction.
@@ -44,8 +49,8 @@ system:
   # Saves ~30-60 seconds during early planning phases
   use_parallel_research: true
   
-  # Skip competitive research phase entirely (faster for simple projects)
-  skip_competitive_research: true
+  # Run competitive research by default so planning and architecture get market context
+  skip_competitive_research: false
   
   # Keep AI design research enabled by default so generated design artifacts
   # are project-specific instead of falling back to the generic default file.
@@ -79,31 +84,32 @@ skills:
 agents:
   planner:
     provider: "nvidia"
-    model: "qwen/qwen2.5-coder-7b-instruct"
+    model: "openai/gpt-oss-120b"
     max_tokens: 16000
     temperature: 0.5
   
   requirement_analyst:
     provider: "nvidia"
-    model: "qwen/qwen2.5-coder-7b-instruct"
+    model: "openai/gpt-oss-120b"
     max_tokens: 4000
     temperature: 0.3
   
   competitive_researcher:
     provider: "nvidia"
-    model: "qwen/qwen2.5-coder-7b-instruct"
+    model: "openai/gpt-oss-120b"
     max_tokens: 2000
     temperature: 0.6
   
   architecture:
     provider: "nvidia"
-    model: "qwen/qwen2.5-coder-7b-instruct"
+    model: "openai/gpt-oss-120b"
     max_tokens: 16000
     temperature: 0.05
+    timeout: 900
   
   design_research:
     provider: "nvidia"
-    model: "qwen/qwen2.5-coder-7b-instruct"
+    model: "openai/gpt-oss-120b"
     max_tokens: 16000
     temperature: 0.7
   
@@ -115,65 +121,65 @@ agents:
   
   frontend_coding:
     provider: "nvidia"
-    model: "qwen/qwen2.5-coder-7b-instruct"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 8000
     temperature: 0
   
   # Multi-phase frontend agents (used when use_multi_phase_frontend: true)
   frontend_project_setup:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 8000
     temperature: 0
   
   frontend_architecture:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 16000
     temperature: 0.05
   
   frontend_ui_components:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 16000
     temperature: 0.15
   
   frontend_layout:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 12000
     temperature: 0.15
   
   frontend_pages:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 16000
     temperature: 0.15
   
   # Core pages phase (Home, Dashboard, Settings, NotFound)
   frontend_pages_core:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 16000
     temperature: 0.15
   
   # Auth pages phase (Login, Register, Profile)
   frontend_pages_auth:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 16000
     temperature: 0.15
   
   frontend_styling:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 12000
     temperature: 0.25
   
   # Styling Integration phase (Phase 7: CSS, animations, responsive, themes)
   frontend_styling_integration:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 16000
     temperature: 0.2
   
@@ -181,7 +187,7 @@ agents:
   # Generates one file at a time for better quality and no truncation
   frontend_incremental:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "qwen/qwen3.5-122b-a10b"
     max_tokens: 8000
     temperature: 0.2
   
@@ -189,55 +195,55 @@ agents:
   # Using NVIDIA z-ai/glm4.7 - direct API calls without OpenRouter fallback
   backend_project_setup:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
   
   backend_database:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
   
   backend_models:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
   
   backend_routes:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 18000
     temperature: 0.1
   
   backend_controllers:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
 
   backend_services:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
 
   backend_middleware:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
   
   backend_security:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
   
   backend_integration:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mqwen/qwen3-coder-480b-a35b-instruct"
     max_tokens: 16000
     temperature: 0.1
   
@@ -322,19 +328,19 @@ agents:
   
   fixer:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mistralai/devstral-2-123b-instruct-2512"
     max_tokens: 16000
     temperature: 0
   
   verifier:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mistralai/devstral-2-123b-instruct-2512"
     max_tokens: 4000
     temperature: 0
   
   error_analyzer:
     provider: "nvidia"
-    model: "minimaxai/minimax-m2.5"
+    model: "mistralai/devstral-2-123b-instruct-2512"
     max_tokens: 4000
     temperature: 0.05
   

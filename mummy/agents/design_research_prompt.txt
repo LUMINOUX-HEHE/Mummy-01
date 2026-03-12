@@ -97,4 +97,7 @@ Architecture:
 Competitive analysis:
 {competitive_analysis}
 
+Resonance and audience context:
+{contextual_intelligence}
+
 Write the complete markdown document now.

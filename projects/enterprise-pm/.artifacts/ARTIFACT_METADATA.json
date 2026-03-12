@@ -1,0 +1,68 @@
+{
+  "planning/REQUIREMENTS.md": {
+    "created_at": "2026-03-12T18:48:51.411422",
+    "size": 12969,
+    "hash": "72f92289c7163b5d",
+    "updated_at": "2026-03-12T18:48:51.411422"
+  },
+  "planning/COMPETITIVE_ANALYSIS.md": {
+    "created_at": "2026-03-12T18:48:56.288466",
+    "size": 10454,
+    "hash": "908f538fde689ae2",
+    "updated_at": "2026-03-12T18:48:56.288466"
+  },
+  "planning/PROJECT_PLAN.md": {
+    "created_at": "2026-03-12T18:49:43.567255",
+    "size": 15891,
+    "hash": "6c7827c72ed5cd60",
+    "updated_at": "2026-03-12T18:49:43.567255"
+  },
+  "architecture/ARCHITECTURE.md": {
+    "created_at": "2026-03-12T18:49:43.587897",
+    "size": 17494,
+    "hash": "478cf0d49b836c65",
+    "updated_at": "2026-03-12T18:49:43.587897"
+  },
+  "architecture/FROZEN.lock": {
+    "created_at": "2026-03-12T18:49:43.590412",
+    "size": 180,
+    "hash": "1daef28c6f1c482e",
+    "updated_at": "2026-03-12T18:49:43.590412"
+  },
+  "design/DESIGN_RESEARCH.md": {
+    "created_at": "2026-03-12T18:50:27.486986",
+    "size": 13558,
+    "hash": "c9342f104d508b2c",
+    "updated_at": "2026-03-12T18:50:27.486986"
+  },
+  "coding/frontend_coding_agent_run.md": {
+    "created_at": "2026-03-12T19:38:17.418896",
+    "size": 1456,
+    "hash": "8978ad6ce7478267",
+    "updated_at": "2026-03-12T19:38:17.418896"
+  },
+  "coding/frontend_coding_agent_run.json": {
+    "created_at": "2026-03-12T19:38:17.423624",
+    "size": 2814,
+    "hash": "d58edd40d87b320b",
+    "updated_at": "2026-03-12T19:38:17.423624"
+  },
+  "coding/frontend_coding_agent_run_todo.json": {
+    "created_at": "2026-03-12T19:38:17.430633",
+    "size": 375,
+    "hash": "3bfbc4a10ac97cfa",
+    "updated_at": "2026-03-12T19:38:17.430633"
+  },
+  "coding/frontend_coding_agent_run_phases.json": {
+    "created_at": "2026-03-12T19:38:17.433960",
+    "size": 1687,
+    "hash": "fe78736988925173",
+    "updated_at": "2026-03-12T19:38:17.433960"
+  },
+  "coding/FRONTEND_MANIFEST.json": {
+    "created_at": "2026-03-12T19:38:17.437338",
+    "size": 137,
+    "hash": "6d0df438d821ea40",
+    "updated_at": "2026-03-12T19:38:17.437338"
+  }
+}

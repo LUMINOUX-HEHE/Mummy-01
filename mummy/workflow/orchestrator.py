@@ -55,6 +55,9 @@ from .backend_phases import (
     BackendPhaseExecutor,
     detect_backend_scope,
 )
+from .workflow_progress import record_workflow_progress
+from ..core.profile_stack_catalog import detect_project_profile, resolve_profile_stack
+from ..agents.coding import BackendCodingAgent, FrontendCodingAgent
 
 
 class WorkflowOrchestrator:
@@ -71,7 +74,7 @@ class WorkflowOrchestrator:
         config_path: Optional[str] = None,
         workflow_id: Optional[str] = None
     ):
-        self.project_root = Path(project_root)
+        self.project_root = Path(project_root).resolve()
         self.project_root.mkdir(parents=True, exist_ok=True)
         
         # Workflow ID for concurrent workflow support
@@ -114,6 +117,11 @@ class WorkflowOrchestrator:
             'end_time': None
         }
         self._metrics_lock = threading.Lock()
+        self._workflow_progress_state = {
+            "workflow_id": self.workflow_id,
+            "events": [],
+            "phases": {},
+        }
         
         # Configuration values
         self.confidence_threshold = self.config.get('system', {}).get('confidence_threshold', 0.8)
@@ -206,6 +214,13 @@ class WorkflowOrchestrator:
             
             # Detect project scope from user prompt
             self.project_scope = self._detect_project_scope(user_prompt)
+            if self.project_scope.get("unsupported_requests"):
+                raise WorkflowException(
+                    "Unsupported stack requests for profile "
+                    f"{self.project_scope.get('project_profile', 'unknown')}: "
+                    + "; ".join(self.project_scope.get("unsupported_requests", []))
+                )
+            template_name = self._auto_apply_template_plan(user_prompt, template_name)
             
             # If template is specified, use template's tech stack
             if template_name:
@@ -214,16 +229,25 @@ class WorkflowOrchestrator:
                     self.project_scope['tech_stack'] = template_tech_stack
                     print(f"[ORCHESTRATOR] Using template tech stack: {template_tech_stack}")
                     self._template_name = template_name
+            elif getattr(self, "_frontend_template", None) and getattr(self, "_backend_template", None):
+                frontend_stack = self._get_template_tech_stack(self._frontend_template)
+                backend_stack = self._get_template_tech_stack(self._backend_template)
+                if frontend_stack and backend_stack:
+                    self.project_scope['tech_stack'] = {**backend_stack, **frontend_stack}
+                    self.project_scope['needs_frontend'] = True
+                    self.project_scope['needs_backend'] = True
+                    print(f"[ORCHESTRATOR] Using merged templates stack: {self.project_scope['tech_stack']}")
             
             print(f"[ORCHESTRATOR] Detected project scope: {self.project_scope}")
             
             # Store user prompt for later use
             self._user_prompt = user_prompt
             
-            # Transition to planning
-            self._state_machine.transition_to(WorkflowState.PLANNING)
-            
-            # Phase 0 & 0.5: Requirements Analysis + Competitive Research (PARALLEL)
+            # Phase 0 & 0.5: Requirements Analysis + Competitive Research.
+            # Enter requirement analysis first; planning begins only after research completes.
+            self._state_machine.transition_to(WorkflowState.REQUIREMENT_ANALYSIS)
+
+            # Requirements Analysis + Competitive Research (PARALLEL)
             # These are independent and can run in parallel for 2x speedup
             use_parallel_research = self.config.get('system', {}).get('use_parallel_research', True)
             if use_parallel_research:
@@ -254,8 +278,17 @@ class WorkflowOrchestrator:
             # Phase 4 & 5: Backend + Frontend Coding (PARALLEL for full-stack projects)
             # This can save 50%+ time for full-stack projects!
             use_parallel_coding = self.config.get('system', {}).get('use_parallel_frontend_backend', True)
+            backend_coding_enabled = self._is_backend_coding_enabled()
+            frontend_coding_enabled = self._is_frontend_coding_enabled()
             
-            if self.project_scope['needs_backend'] and self.project_scope['needs_frontend'] and use_parallel_coding:
+            if (
+                self.project_scope['needs_backend']
+                and self.project_scope['needs_frontend']
+                and backend_coding_enabled
+                and frontend_coding_enabled
+                and use_parallel_coding
+                and not self._should_use_autonomous_coding_agents()
+            ):
                 print("\n" + "="*60)
                 print("[ORCHESTRATOR] ⚡ PARALLEL MODE: Backend + Frontend coding simultaneously!")
                 print("="*60 + "\n")
@@ -263,10 +296,16 @@ class WorkflowOrchestrator:
             else:
                 # Sequential execution for single-stack or when parallel disabled
                 if self.project_scope['needs_backend']:
-                    self._execute_backend_coding()
+                    if backend_coding_enabled:
+                        self._execute_backend_coding()
+                    else:
+                        print("[ORCHESTRATOR] Backend coding disabled in config; skipping backend phase.")
                 self._state_machine.transition_to(WorkflowState.FRONTEND_CODING)
                 if self.project_scope['needs_frontend']:
-                    self._execute_frontend_coding()
+                    if frontend_coding_enabled:
+                        self._execute_frontend_coding()
+                    else:
+                        print("[ORCHESTRATOR] Frontend coding disabled in config; skipping frontend phase.")
             
             # Install dependencies in parallel (non-blocking background threads)
             self._install_dependencies_parallel()
@@ -316,6 +355,7 @@ class WorkflowOrchestrator:
         """
         # Get backend scope (already uses the new frontend-first logic)
         backend_scope = detect_backend_scope(user_prompt)
+        project_profile = detect_project_profile(user_prompt)
 
         # Determine frontend: True by default, False only for backend-only phrases
         prompt_lower = user_prompt.lower()
@@ -326,8 +366,37 @@ class WorkflowOrchestrator:
         ]
         needs_frontend = not any(kw in prompt_lower for kw in backend_only_keywords)
 
-        # Get tech stack
-        tech_stack = detect_tech_stack(user_prompt)
+        # Get tech stack bounded by supported profile matrix
+        detected_tech_stack = dict(detect_tech_stack(user_prompt))
+        detected_tech_stack["needs_backend"] = backend_scope["needs_backend"]
+        detected_tech_stack["needs_frontend"] = needs_frontend
+        detected_tech_stack["needs_database"] = backend_scope["needs_database"]
+        if not backend_scope["needs_backend"]:
+            detected_tech_stack["backend_framework"] = None
+            detected_tech_stack["backend_language"] = None
+        if not needs_frontend:
+            detected_tech_stack["frontend_framework"] = None
+        stack_resolution = resolve_profile_stack(
+            user_prompt=user_prompt,
+            profile=project_profile,
+            detected_tech_stack=detected_tech_stack,
+        )
+        tech_stack = stack_resolution["resolved_stack"]
+        recommended_templates: Dict[str, Any] = {}
+        try:
+            template_manager = self._get_template_manager()
+            recommended_templates = template_manager.get_fullstack_template_recommendation(
+                user_prompt=user_prompt,
+                tech_stack=tech_stack,
+                project_profile=project_profile,
+            )
+        except Exception as exc:
+            print(f"[ORCHESTRATOR] Warning: could not resolve template recommendation: {exc}")
+
+        if not backend_scope['needs_backend'] and recommended_templates.get("frontend_template"):
+            recommended_templates = dict(recommended_templates)
+            recommended_templates["frontend_template"] = None
+            print("[ORCHESTRATOR] Frontend-only mode: skipping recommended frontend template.")
 
         # Get multipage requirement
         is_multipage = detect_multipage_requirement(user_prompt)
@@ -338,6 +407,10 @@ class WorkflowOrchestrator:
             'needs_database': backend_scope['needs_database'],
             'tech_stack': tech_stack,
             'is_multipage': is_multipage,
+            'project_profile': project_profile,
+            'supported_stack_resolution': stack_resolution,
+            'unsupported_requests': stack_resolution.get("unsupported_requests", []),
+            'recommended_templates': recommended_templates,
         }
         print(f"[ORCHESTRATOR] Scope → backend={scope['needs_backend']}, "
               f"frontend={scope['needs_frontend']}, database={scope['needs_database']}")
@@ -483,6 +556,20 @@ class WorkflowOrchestrator:
         """
         print("[ORCHESTRATOR] ⚡ PARALLEL CODING: Backend + Frontend simultaneously...")
         
+        if not self._is_backend_coding_enabled():
+            print("[ORCHESTRATOR] Backend coding disabled in config; skipping backend worker.")
+            return
+        if not self._is_frontend_coding_enabled():
+            print("[ORCHESTRATOR] Frontend coding disabled in config; skipping frontend worker.")
+            return
+
+        if self._should_use_autonomous_coding_agents():
+            print("[ORCHESTRATOR] Autonomous coding agents enabled; using sequential coding flow.")
+            self._execute_backend_coding()
+            self._state_machine.transition_to(WorkflowState.FRONTEND_CODING)
+            self._execute_frontend_coding()
+            return
+
         # Prepare shared context
         architecture = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
         design = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md")
@@ -748,7 +835,14 @@ class WorkflowOrchestrator:
                 "competitive_analysis": competitive_analysis,
             }
         )
-        
+
+        if (
+            self.artifact_manager.artifact_exists("architecture/ARCHITECTURE.md")
+            and not self.artifact_manager.artifact_exists("architecture/FROZEN.lock")
+        ):
+            self.artifact_manager.freeze_architecture()
+            print("[ORCHESTRATOR] Synthesized architecture freeze lock from ARCHITECTURE.md")
+
         if not self.artifact_manager.artifact_exists("architecture/FROZEN.lock"):
             raise WorkflowException("Architecture phase failed: FROZEN.lock not created")
         
@@ -883,6 +977,15 @@ frozen_at: auto
     def _execute_backend_coding(self):
         """Execute backend coding phase"""
         print("[ORCHESTRATOR] Executing BACKEND_CODING phase...")
+        if not self._is_backend_coding_enabled():
+            print("[ORCHESTRATOR] Backend coding disabled in config; skipping BACKEND_CODING phase.")
+            return
+
+        if self._should_use_autonomous_coding_agents():
+            if self._try_execute_backend_coding_with_autonomous_agent():
+                self.save_checkpoint()
+                self._generate_materialized_files_report()
+                return
         
         # Check if multi-phase is enabled
         use_multi_phase = self.config.get('system', {}).get('use_multi_phase_backend', True)
@@ -930,6 +1033,15 @@ frozen_at: auto
     def _execute_frontend_coding(self):
         """Execute frontend coding phase"""
         print("[ORCHESTRATOR] Executing FRONTEND_CODING phase...")
+        if not self._is_frontend_coding_enabled():
+            print("[ORCHESTRATOR] Frontend coding disabled in config; skipping FRONTEND_CODING phase.")
+            return
+
+        if self._should_use_autonomous_coding_agents():
+            if self._try_execute_frontend_coding_with_autonomous_agent():
+                self.save_checkpoint()
+                self._generate_materialized_files_report()
+                return
         
         # Check generation mode preference
         use_incremental = self.config.get('system', {}).get('use_incremental_frontend', False)
@@ -1052,6 +1164,128 @@ frozen_at: auto
                 if errors:
                     print(f"[ORCHESTRATOR] Found {len(errors)} validation errors")
                     self._fix_validation_errors(errors)
+
+    def _should_use_autonomous_coding_agents(self) -> bool:
+        """Return True when main coding phases should use the new autonomous agents."""
+        return self.config.get('system', {}).get('use_autonomous_coding_agents', True)
+
+    def _is_backend_coding_enabled(self) -> bool:
+        """Return True when the backend coding phase is enabled."""
+        return self.config.get('system', {}).get('enable_backend_coding', True)
+
+    def _is_frontend_coding_enabled(self) -> bool:
+        """Return True when the frontend coding phase is enabled."""
+        return self.config.get('system', {}).get('enable_frontend_coding', True)
+
+    def _try_execute_frontend_coding_with_autonomous_agent(self) -> bool:
+        """Try the autonomous frontend coding agent before legacy executors."""
+        project_plan = self.artifact_manager.read_artifact("planning/PROJECT_PLAN.md")
+        architecture = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
+        design = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md")
+        tech_stack = self.project_scope.get('tech_stack', {})
+
+        task = (
+            "Implement the frontend workspace from the planning, architecture, and design artifacts. "
+            "Create or update the real frontend files, then validate the result."
+        )
+        agent_alias = self._select_autonomous_agent_alias("frontend")
+        result = self.invoke_agent(
+            agent_name=agent_alias,
+            inputs={
+                "task": task,
+                "project_plan": project_plan,
+                "architecture": architecture,
+                "design": design,
+                "tech_stack": tech_stack,
+                "workspace_root": self.config.get('templates', {}).get('frontend_subdir', 'frontend'),
+            },
+        )
+
+        touched_files = result.get("files_changed") or result.get("result", {}).get("files_changed", [])
+        if touched_files:
+            self.all_materialized_files.update(touched_files)
+
+        self._ensure_frontend_manifest_artifact(touched_files)
+        print(
+            f"[ORCHESTRATOR] {agent_alias} touched {len(touched_files)} file(s)"
+        )
+        return bool(touched_files)
+
+    def _try_execute_backend_coding_with_autonomous_agent(self) -> bool:
+        """Try the autonomous backend coding agent before legacy executors."""
+        architecture = self.artifact_manager.read_artifact("architecture/ARCHITECTURE.md")
+        design = self.artifact_manager.read_artifact("design/DESIGN_RESEARCH.md")
+        tech_stack = self.project_scope.get('tech_stack', {})
+
+        task = (
+            "Implement the backend workspace from the architecture and design artifacts. "
+            "Create or update the real backend files, API contract artifacts, and integration artifacts."
+        )
+        agent_alias = self._select_autonomous_agent_alias("backend")
+        result = self.invoke_agent(
+            agent_name=agent_alias,
+            inputs={
+                "task": task,
+                "architecture": architecture,
+                "design": design,
+                "tech_stack": tech_stack,
+                "workspace_root": self.config.get('templates', {}).get('backend_subdir', 'backend'),
+            },
+        )
+
+        touched_files = result.get("files_changed") or result.get("result", {}).get("files_changed", [])
+        if touched_files:
+            self.all_materialized_files.update(touched_files)
+
+        required_artifacts = [
+            "coding/BACKEND_MANIFEST.json",
+            "coding/API_CONTRACT.json",
+            "coding/FRONTEND_API_INTEGRATION.json",
+        ]
+        missing_artifacts = [
+            artifact for artifact in required_artifacts if not self.artifact_manager.artifact_exists(artifact)
+        ]
+        if missing_artifacts:
+            print(
+                f"[ORCHESTRATOR] {agent_alias} did not produce required artifacts; "
+                "falling back to legacy backend executor: "
+                + ", ".join(missing_artifacts)
+            )
+            return False
+
+        print(
+            f"[ORCHESTRATOR] {agent_alias} touched {len(touched_files)} file(s)"
+        )
+        return bool(touched_files)
+
+    def _ensure_frontend_manifest_artifact(self, touched_files: List[str]) -> None:
+        """Create a minimal frontend manifest when the autonomous agent skips it."""
+        if self.artifact_manager.artifact_exists("coding/FRONTEND_MANIFEST.json"):
+            return
+
+        frontend_root = self.project_root / self.config.get('templates', {}).get('frontend_subdir', 'frontend')
+        files: List[Dict[str, Any]] = []
+        if frontend_root.exists():
+            for path in frontend_root.rglob('*'):
+                if not path.is_file():
+                    continue
+                if any(skip in str(path) for skip in ['node_modules', '.git', 'dist', 'build', '.next']):
+                    continue
+                files.append(
+                    {
+                        "path": str(path.relative_to(self.project_root)).replace('\\', '/'),
+                        "type": path.suffix.lstrip('.') or "file",
+                    }
+                )
+
+        manifest = {
+            "project_type": "frontend",
+            "framework": self.project_scope.get('tech_stack', {}).get('frontend_framework', 'unknown'),
+            "files": files,
+            "generated_by": "FRONTEND_CODING_AGENT",
+            "touched_files": list(touched_files),
+        }
+        self.artifact_manager.write_artifact("coding/FRONTEND_MANIFEST.json", json.dumps(manifest, indent=2))
     
     def _collect_generated_files(self) -> List[Dict[str, Any]]:
         """Collect all generated code files for validation"""
@@ -1125,7 +1359,11 @@ frozen_at: auto
             
             # Determine agent based on file type
             ext = Path(filepath).suffix
-            agent = "frontend_coding" if ext in ['.tsx', '.jsx', '.css', '.html'] else "backend_coding"
+            is_frontend = ext in ['.tsx', '.jsx', '.css', '.html']
+            if self.config.get("system", {}).get("use_autonomous_coding_agents", True):
+                agent = self._select_autonomous_agent_alias("frontend" if is_frontend else "backend")
+            else:
+                agent = "frontend_coding" if is_frontend else "backend_coding"
             
             error_descriptions = []
             for e in file_errors:
@@ -1134,7 +1372,7 @@ frozen_at: auto
             self.invoke_agent(
                 agent_name=agent,
                 inputs={
-                    "task": "fix_errors",
+                    "task": f"Fix the validation errors in {filepath} and leave the workspace passing the relevant checks.",
                     "file_to_fix": filepath,
                     "errors": "\n".join(error_descriptions),
                     "project_root": str(self.project_root)
@@ -1595,7 +1833,51 @@ frozen_at: auto
         # Default to NEEDS WORK if no verdict found (fail-safe)
         print("[ORCHESTRATOR] WARNING: Could not parse verification verdict. Defaulting to NEEDS WORK.")
         return "NEEDS WORK"
-    
+
+    def _invoke_autonomous_coding_agent(
+        self,
+        agent_name: str,
+        inputs: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Route explicit IDE-style coding agent aliases to the local runtime."""
+        agent_map = {
+            "FRONTEND_CODING_AGENT": FrontendCodingAgent,
+            "FRONTEND_ASSISTANT_AGENT": FrontendCodingAgent,
+            "BACKEND_CODING_AGENT": BackendCodingAgent,
+            "BACKEND_ASSISTANT_AGENT": BackendCodingAgent,
+        }
+        agent_cls = agent_map.get(agent_name)
+        if agent_cls is None:
+            return None
+
+        task = (
+            inputs.get("task")
+            or inputs.get("prompt")
+            or inputs.get("request")
+            or inputs.get("objective")
+        )
+        if not task:
+            serialized_inputs = json.dumps(inputs, indent=2, default=str)
+            task = f"Execute {agent_name} with the following inputs:\n{serialized_inputs}"
+
+        agent = agent_cls(
+            project_root=self.project_root,
+            artifact_manager=self.artifact_manager,
+            ai_interface=self.ai_interface,
+            config=self.config,
+            skills_manager=self.skills_manager,
+            generation_tracker=self._generation_tracker,
+        )
+        return agent.execute(str(task), inputs=inputs)
+
+    def _select_autonomous_agent_alias(self, surface: str) -> str:
+        """Pick the preferred autonomous agent alias for a given surface."""
+        normalized = str(surface or "").strip().lower()
+        prefer_assistant = self.config.get("system", {}).get("prefer_assistant_coding_agent_alias", True)
+        if normalized == "frontend":
+            return "FRONTEND_ASSISTANT_AGENT" if prefer_assistant else "FRONTEND_CODING_AGENT"
+        return "BACKEND_ASSISTANT_AGENT" if prefer_assistant else "BACKEND_CODING_AGENT"
+
     def invoke_agent(
         self,
         agent_name: str,
@@ -1606,6 +1888,10 @@ frozen_at: auto
         # Check for cancellation
         if self.is_cancelled():
             raise WorkflowException("Workflow has been cancelled")
+
+        autonomous_result = self._invoke_autonomous_coding_agent(agent_name, inputs)
+        if autonomous_result is not None:
+            return autonomous_result
         
         if timeout is None:
             timeout = self.timeout_per_phase
@@ -1972,6 +2258,17 @@ frozen_at: auto
     
     def _report_progress(self, phase: str, progress: float, message: str):
         """Report progress to callback if set"""
+        try:
+            self._workflow_progress_state = record_workflow_progress(
+                self.artifact_manager,
+                self._workflow_progress_state,
+                workflow_id=self.workflow_id,
+                phase=phase,
+                progress=progress,
+                message=message,
+            )
+        except Exception as e:
+            print(f"[WARNING] Workflow progress artifact update failed: {e}")
         with self._progress_lock:
             if self._progress_callback:
                 try:
@@ -2004,11 +2301,17 @@ frozen_at: auto
             with open(checkpoint_path, 'r') as f:
                 checkpoint = json.load(f)
             
-            self._state_machine.state = WorkflowState(checkpoint['state'])
+            raw_state = checkpoint['state']
+            if raw_state == WorkflowState.SEARCH_ARCHITECTURE.value:
+                raw_state = WorkflowState.ARCHITECTURE.value
+            self._state_machine.state = WorkflowState(raw_state)
             self.current_fix_iteration = checkpoint.get('current_fix_iteration', 0)
             
             if 'project_scope' in checkpoint:
                 self.project_scope = checkpoint['project_scope']
+                # Ensure original_prompt is set for feature matrix operations
+                if 'prompt' in self.project_scope:
+                    self.original_prompt = self.project_scope['prompt']
             
             return checkpoint
         except Exception as e:
@@ -2028,9 +2331,52 @@ frozen_at: auto
         print(f"[ORCHESTRATOR] Resuming from phase: {resume_phase}")
         
         # Execute remaining phases based on resume point
-        # (simplified - full implementation would handle all states)
-        
-        return self._generate_completion_report()
+        try:
+            if resume_phase == "PLANNING":
+                raise WorkflowException("Cannot resume from PLANNING phase without original prompt")
+            elif resume_phase == "ARCHITECTURE":
+                self._execute_architecture()
+                self._continue_workflow_from("DESIGN_RESEARCH")
+            elif resume_phase == "DESIGN_RESEARCH":
+                # First transition state from ARCHITECTURE to DESIGN_RESEARCH
+                if self.state in {WorkflowState.ARCHITECTURE, WorkflowState.SEARCH_ARCHITECTURE}:
+                    self.state = WorkflowState.DESIGN_RESEARCH
+                    print(f"[ORCHESTRATOR] State transitioned to DESIGN_RESEARCH for resume")
+                self._execute_design_research()
+                # Continue to appropriate coding phase based on project scope
+                if self.project_scope['needs_backend']:
+                    self._continue_workflow_from("BACKEND_CODING")
+                elif self.project_scope['needs_frontend']:
+                    self._continue_workflow_from("FRONTEND_CODING")
+                else:
+                    self._execute_verification("")
+            elif resume_phase == "BACKEND_CODING":
+                self._execute_backend_coding()
+                self._continue_workflow_from("FRONTEND_CODING")
+            elif resume_phase == "FRONTEND_CODING":
+                self._execute_frontend_coding()
+                self._continue_workflow_from("CODE_VALIDATION")
+            elif resume_phase == "CODE_VALIDATION":
+                self._continue_workflow_from("CODE_VALIDATION")
+            elif resume_phase == "TESTING":
+                self._execute_testing_loop()
+                self._continue_workflow_from("VERIFICATION")
+            elif resume_phase == "VERIFICATION":
+                raise WorkflowException("Cannot resume from VERIFICATION phase without original prompt")
+            elif self.state == WorkflowState.COMPLETE:
+                print("[ORCHESTRATOR] Project is already complete!")
+                return self._generate_completion_report()
+            elif self.state == WorkflowState.FAILED:
+                print("[ORCHESTRATOR] Project failed. Restarting from last successful phase...")
+                self._restart_from_last_successful_phase()
+            else:
+                raise WorkflowException(f"Cannot resume from state: {self.state.value}")
+            
+            return self._generate_completion_report()
+            
+        except WorkflowException as e:
+            self.state = WorkflowState.FAILED
+            return self._generate_failure_report(e)
     
     def _get_template_tech_stack(self, template_name: str) -> Optional[Dict[str, Any]]:
         """Get tech stack from a pre-approved template"""
@@ -2044,6 +2390,7 @@ frozen_at: auto
             
             return {
                 'frontend_framework': metadata.frontend_framework,
+                'backend_framework': metadata.backend_framework if getattr(metadata, 'backend_framework', '') else 'nestjs',
                 'css_framework': metadata.css_framework,
                 'use_typescript': metadata.use_typescript,
                 'use_react': metadata.frontend_framework == 'react',
@@ -2053,8 +2400,68 @@ frozen_at: auto
                 'use_tailwind': metadata.css_framework == 'tailwind',
                 'use_bootstrap': metadata.css_framework == 'bootstrap',
                 'from_template': True,
-                'template_features': metadata.features
+                'template_features': metadata.features,
+                'has_backend': getattr(metadata, 'has_backend', False),
+                'has_database': getattr(metadata, 'has_database', False),
             }
         except Exception as e:
             print(f"[ORCHESTRATOR] Warning: Could not load template tech stack: {e}")
             return None
+
+    def _get_template_manager(self):
+        """Get or create template manager instance."""
+        if not hasattr(self, '_template_manager'):
+            from ..core.template_manager import TemplateManager
+            self._template_manager = TemplateManager()
+        return self._template_manager
+
+    def _auto_apply_template_plan(
+        self,
+        user_prompt: str,
+        template_name: Optional[str] = None,
+    ) -> Optional[str]:
+        """Apply the recommended template plan when no explicit template is supplied."""
+        template_manager = self._get_template_manager()
+        variables = {
+            "PROJECT_NAME": self.project_root.name,
+            "PROJECT_DESCRIPTION": user_prompt[:100],
+            "YEAR": str(datetime.now().year),
+        }
+        recommendation = self.project_scope.get("recommended_templates", {})
+        frontend_template = recommendation.get("frontend_template")
+        backend_template = recommendation.get("backend_template")
+
+        if not self.project_scope.get("needs_backend", False) and not backend_template and not template_name:
+            frontend_template = None
+        elif not self.project_scope.get("needs_backend", False) and not backend_template:
+            if template_name == recommendation.get("frontend_template"):
+                template_name = None
+                frontend_template = None
+
+        if template_name:
+            template_record = self.project_root / ".mummy_template.json"
+            if not template_record.exists():
+                template_manager.apply_template(template_name, self.project_root, variables)
+            return template_name
+
+        if frontend_template and backend_template:
+            frontend_dir = self.project_root / "frontend"
+            backend_dir = self.project_root / "backend"
+            if not frontend_dir.exists() and not backend_dir.exists():
+                template_manager.apply_fullstack_templates(
+                    frontend_template,
+                    backend_template,
+                    self.project_root,
+                    variables,
+                )
+            self._frontend_template = frontend_template
+            self._backend_template = backend_template
+            return None
+
+        if frontend_template:
+            template_record = self.project_root / ".mummy_template.json"
+            if not template_record.exists():
+                template_manager.apply_template(frontend_template, self.project_root, variables)
+            return frontend_template
+
+        return None

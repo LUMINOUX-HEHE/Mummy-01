@@ -1,0 +1,132 @@
+{
+  "state": "design_research",
+  "confidence_history": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "state_history": [
+    {
+      "timestamp": "2026-03-12T19:16:24.188156",
+      "from_state": "idle",
+      "to_state": "requirement_analysis",
+      "confidence": 0.0
+    },
+    {
+      "timestamp": "2026-03-12T19:17:01.175435",
+      "from_state": "requirement_analysis",
+      "to_state": "planning",
+      "confidence": 0.0
+    },
+    {
+      "timestamp": "2026-03-12T19:17:44.025483",
+      "from_state": "planning",
+      "to_state": "architecture",
+      "confidence": 0.0
+    },
+    {
+      "timestamp": "2026-03-12T19:17:44.048368",
+      "from_state": "architecture",
+      "to_state": "design_research",
+      "confidence": 0.0
+    }
+  ],
+  "current_fix_iteration": 0,
+  "timestamp": "2026-03-12T19:18:22.360953",
+  "workflow_id": "workflow_20260312_191621",
+  "project_scope": {
+    "needs_backend": false,
+    "needs_frontend": true,
+    "needs_database": false,
+    "tech_stack": {
+      "frontend_framework": "react",
+      "css_framework": "tailwind",
+      "backend_framework": "supabase",
+      "backend_language": "TypeScript",
+      "database": "postgres",
+      "managed_backend": true,
+      "use_typescript": true,
+      "cache": null,
+      "search": null,
+      "billing": null,
+      "project_profile": "solo",
+      "supported_profile": "solo",
+      "supported_catalog_name": "Solo",
+      "graphql": false,
+      "openapi": true,
+      "allowed_backend_frameworks": [
+        "supabase",
+        "firebase"
+      ],
+      "allowed_frontend_frameworks": [
+        "react"
+      ],
+      "allowed_storage": [
+        "local"
+      ],
+      "allowed_api_contracts": [
+        "openapi"
+      ],
+      "allowed_integrations": [
+        "oauth"
+      ],
+      "required_integrations": [],
+      "required_subsystems": [
+        "openapi"
+      ]
+    },
+    "is_multipage": false,
+    "project_profile": "solo",
+    "supported_stack_resolution": {
+      "profile": "solo",
+      "resolved_stack": {
+        "frontend_framework": "react",
+        "css_framework": "tailwind",
+        "backend_framework": "supabase",
+        "backend_language": "TypeScript",
+        "database": "postgres",
+        "managed_backend": true,
+        "use_typescript": true,
+        "cache": null,
+        "search": null,
+        "billing": null,
+        "project_profile": "solo",
+        "supported_profile": "solo",
+        "supported_catalog_name": "Solo",
+        "graphql": false,
+        "openapi": true,
+        "allowed_backend_frameworks": [
+          "supabase",
+          "firebase"
+        ],
+        "allowed_frontend_frameworks": [
+          "react"
+        ],
+        "allowed_storage": [
+          "local"
+        ],
+        "allowed_api_contracts": [
+          "openapi"
+        ],
+        "allowed_integrations": [
+          "oauth"
+        ],
+        "required_integrations": [],
+        "required_subsystems": [
+          "openapi"
+        ]
+      },
+      "requested_variants": {},
+      "unsupported_requests": []
+    },
+    "unsupported_requests": [],
+    "recommended_templates": {
+      "project_profile": "solo",
+      "frontend_template": null,
+      "backend_template": null,
+      "auto_apply_fullstack": false,
+      "auto_apply_frontend_only": true
+    }
+  }
+}

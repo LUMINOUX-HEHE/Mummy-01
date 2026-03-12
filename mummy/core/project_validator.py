@@ -1,6 +1,6 @@
 """
 Project Validator Module for MUMMY
-Catches all 12 identified mistake categories before workflow completion.
+Catches all identified mistake categories before workflow completion.
 
 This module provides comprehensive validation to prevent:
 1. Duplicate project structures
@@ -15,6 +15,7 @@ This module provides comprehensive validation to prevent:
 10. Path alias issues
 11. Empty placeholder pages
 12. Missing backend implementations
+13. Cross frontend/backend imports
 """
 
 import re
@@ -68,7 +69,7 @@ class ProjectValidationResult:
 
 class ProjectValidator:
     """
-    Comprehensive project validator that catches all 12 mistake categories.
+    Comprehensive project validator that catches all known mistake categories.
     
     This validator runs after code generation to ensure:
     - Single source of truth for project structure
@@ -150,7 +151,7 @@ class ProjectValidator:
         self.mistakes = []
         self.warnings = []
         
-        # Run all 12 mistake checks
+        # Run all mistake checks
         self._check_duplicate_structure()
         self._check_inconsistent_dependencies()
         self._check_invalid_test_files()
@@ -162,6 +163,7 @@ class ProjectValidator:
         self._check_utility_bugs()
         self._check_path_aliases()
         self._check_empty_pages()
+        self._check_cross_boundary_imports()
         self._check_backend_completeness()
         
         # Determine overall validity
@@ -692,16 +694,32 @@ class ProjectValidator:
         if not pages_dir.exists():
             return
         
-        page_files = list(pages_dir.glob('*.tsx')) + list(pages_dir.glob('*.ts'))
-        page_names = {f.stem for f in page_files if not f.name.startswith('_')}
-        
-        # Find App.tsx
-        app_file = frontend_src / 'App.tsx'
-        if not app_file.exists():
+        page_files = [
+            f for f in list(pages_dir.rglob('*.tsx')) + list(pages_dir.rglob('*.ts'))
+            if f.is_file() and not f.name.startswith('_') and f.name != 'index.ts'
+        ]
+        if not page_files:
+            return
+
+        route_file = None
+        for candidate in [
+            frontend_src / 'router' / 'AppRouter.tsx',
+            frontend_src / 'router' / 'AppRouter.ts',
+            frontend_src / 'router' / 'index.tsx',
+            frontend_src / 'router' / 'index.ts',
+            frontend_src / 'App.tsx',
+            frontend_src / 'App.jsx',
+        ]:
+            if candidate.exists():
+                route_file = candidate
+                break
+
+        if not route_file:
             return
         
+        app_content = ""
         try:
-            app_content = app_file.read_text(encoding='utf-8')
+            app_content = route_file.read_text(encoding='utf-8')
             
             # Find defined routes
             routes = set()
@@ -711,36 +729,54 @@ class ProjectValidator:
             routes.update(route_paths)
             
             # Check for route definitions
-            for page_name in page_names:
+            for page_file in page_files:
+                relative_page = page_file.relative_to(pages_dir).with_suffix('')
+                page_name = relative_page.stem
                 page_lower = page_name.lower()
+                page_base = re.sub(r'page$', '', page_name, flags=re.IGNORECASE).lower()
+                route_prefix = [part.lower() for part in relative_page.parts[:-1]]
+                candidate_routes = set()
+                if page_base not in ['home', 'index', 'landing', 'notfound', 'not_found']:
+                    if page_base:
+                        candidate_routes.add('/' + '/'.join(route_prefix + [page_base]))
+                    if page_lower != page_base and page_lower not in ['index']:
+                        candidate_routes.add('/' + '/'.join(route_prefix + [page_lower]))
                 
                 # Check if page is routed
                 is_routed = (
-                    f"/{page_lower}" in routes or
-                    f"/{page_lower.replace('page', '')}" in routes or
-                    page_lower in ['home', 'index', 'notfound', 'not_found'] or
-                    f"/{page_name}" in app_content or
-                    page_name in app_content
+                    any(candidate in routes for candidate in candidate_routes) or
+                    any(candidate in app_content for candidate in candidate_routes) or
+                    page_lower in ['home', 'index', 'landing', 'notfound', 'not_found'] or
+                    page_name in app_content or
+                    page_base in app_content
                 )
                 
                 if not is_routed:
-                    self.warnings.append(f"Page {page_name}.tsx may not be routed in App.tsx")
-                    
+                    self.warnings.append(
+                        f"Page {relative_page.as_posix()}.tsx may not be routed in {route_file.name}"
+                    )
+                     
         except Exception:
             pass
         
         # Check specifically for Login page
-        login_page = pages_dir / 'Login.tsx'
-        if login_page.exists():
-            if '/login' not in app_content.lower() and 'login' not in app_content.lower():
+        login_pages = [
+            page_file for page_file in page_files
+            if re.sub(r'page$', '', page_file.stem, flags=re.IGNORECASE).lower() == 'login'
+        ]
+        if login_pages:
+            app_content_lower = app_content.lower()
+            if '/login' not in app_content_lower and '/auth/login' not in app_content_lower:
                 self.mistakes.append(MistakeReport(
                     mistake_id=7,
                     name="Missing Login Route",
                     severity=MistakeSeverity.HIGH,
                     category="Routing",
-                    description="Login.tsx exists but is not routed in App.tsx",
-                    affected_files=[str(login_page.relative_to(self.project_root)),
-                                   str(app_file.relative_to(self.project_root))],
+                    description=f"Login page exists but is not routed in {route_file.relative_to(self.project_root)}",
+                    affected_files=[
+                        *(str(login_page.relative_to(self.project_root)) for login_page in login_pages),
+                        str(route_file.relative_to(self.project_root)),
+                    ],
                     fix_suggestion="Add a route for Login page: <Route path=\"/login\" element={<Login />} />",
                     auto_fixable=True
                 ))
@@ -969,6 +1005,114 @@ class ProjectValidator:
                 auto_fixable=False
             ))
     
+    # =========================================================================
+    # MISTAKE #13: Cross Frontend/Backend Imports
+    # =========================================================================
+
+    def _check_cross_boundary_imports(self):
+        """
+        Check for direct imports across frontend/backend boundaries.
+
+        Frontend code should talk to the backend through HTTP clients or shared
+        contracts, not by importing backend implementation files directly.
+        Backend code should not import frontend components/pages.
+        """
+        frontend_src = self._get_frontend_src()
+        backend_dir = self.project_root / 'backend'
+        if not backend_dir.exists():
+            backend_dir = None
+
+        issues: List[str] = []
+        affected_files: List[str] = []
+
+        def extract_specifiers(content: str) -> List[str]:
+            patterns = [
+                r"import\s+[^'\"]*\s+from\s+['\"]([^'\"]+)['\"]",
+                r"export\s+[^'\"]*\s+from\s+['\"]([^'\"]+)['\"]",
+                r"import\s*\(\s*['\"]([^'\"]+)['\"]\s*\)",
+                r"require\(\s*['\"]([^'\"]+)['\"]\s*\)",
+            ]
+            specifiers: List[str] = []
+            for pattern in patterns:
+                specifiers.extend(re.findall(pattern, content))
+            return specifiers
+
+        def is_within(path: Path, root: Optional[Path]) -> bool:
+            if not root:
+                return False
+            try:
+                path.relative_to(root)
+                return True
+            except ValueError:
+                return False
+
+        def is_allowed_shared_import(specifier: str) -> bool:
+            normalized = specifier.replace('\\', '/')
+            return 'shared-types' in normalized or '/shared/' in normalized or normalized.startswith('@shared/')
+
+        def check_file(file_path: Path, source_boundary: str, target_root: Optional[Path], target_name: str):
+            if not target_root or not file_path.exists():
+                return
+
+            try:
+                content = file_path.read_text(encoding='utf-8')
+            except Exception:
+                return
+
+            for specifier in extract_specifiers(content):
+                if is_allowed_shared_import(specifier):
+                    continue
+
+                normalized = specifier.replace('\\', '/')
+                crosses_boundary = False
+
+                if specifier.startswith('.'):
+                    resolved = (file_path.parent / specifier).resolve()
+                    crosses_boundary = is_within(resolved, target_root.resolve())
+                else:
+                    crosses_boundary = (
+                        normalized.startswith(f'{target_name}/') or
+                        f'/{target_name}/' in normalized or
+                        normalized.startswith(f'@/{target_name}/') or
+                        normalized.startswith(f'@{target_name}/')
+                    )
+
+                if crosses_boundary:
+                    rel_file = str(file_path.relative_to(self.project_root))
+                    issues.append(f"{rel_file} imports {target_name} module '{specifier}'")
+                    if rel_file not in affected_files:
+                        affected_files.append(rel_file)
+
+        if frontend_src and backend_dir:
+            for frontend_file in list(frontend_src.rglob('*.ts')) + list(frontend_src.rglob('*.tsx')) + list(frontend_src.rglob('*.js')) + list(frontend_src.rglob('*.jsx')):
+                if any(part in {'node_modules', 'dist', 'build'} for part in frontend_file.parts):
+                    continue
+                check_file(frontend_file, 'frontend', backend_dir, 'backend')
+
+        if backend_dir:
+            for backend_file in list(backend_dir.rglob('*.ts')) + list(backend_dir.rglob('*.js')):
+                if any(part in {'node_modules', 'dist', 'build'} for part in backend_file.parts):
+                    continue
+                check_file(backend_file, 'backend', frontend_src.parent if frontend_src else None, 'frontend')
+
+        if issues:
+            self.mistakes.append(MistakeReport(
+                mistake_id=13,
+                name="Cross Frontend/Backend Imports",
+                severity=MistakeSeverity.HIGH,
+                category="Architecture",
+                description=(
+                    "Frontend and backend layers are importing each other's implementation files directly. "
+                    f"Issues: {', '.join(issues[:5])}"
+                ),
+                affected_files=affected_files,
+                fix_suggestion=(
+                    "Remove direct frontend↔backend imports. Frontend must call backend through the API client "
+                    "and may only share contracts through shared types/packages."
+                ),
+                auto_fixable=False
+            ))
+
     # =========================================================================
     # MISTAKE #12: Backend Completeness
     # =========================================================================

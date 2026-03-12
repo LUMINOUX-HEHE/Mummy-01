@@ -1,0 +1,33 @@
+{
+  "name": "react-product-shell",
+  "template_type": "react-typescript",
+  "version": "1.0.0",
+  "description": "Frontend-only React product shell with workspace navigation, metrics, and dashboard-ready surfaces.",
+  "checksum": "dev-react-product-shell",
+  "category": "frontend",
+  "tags": ["frontend", "react", "product", "dashboard", "workspace"],
+  "template_role": "frontend-product",
+  "base_template": "react-typescript-starter",
+  "project_profiles": ["solo", "startup", "enterprise"],
+  "tech_stack": {
+    "frontend_framework": "react",
+    "css_framework": "tailwind",
+    "use_typescript": true
+  },
+  "features": [
+    "dashboard",
+    "workspace",
+    "analytics",
+    "responsive ui",
+    "settings",
+    "collaboration"
+  ],
+  "domain_packs": [
+    "experience_accessibility",
+    "projects_workflows",
+    "analytics_reporting"
+  ],
+  "adapter_packs": [
+    "openapi"
+  ]
+}

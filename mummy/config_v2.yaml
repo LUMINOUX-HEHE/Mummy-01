@@ -19,6 +19,8 @@ system:
   enable_streaming: true
   # Enable response caching
   enable_caching: true
+  # Disable the legacy post-coding missing-file regeneration pass
+  use_missing_files_regeneration: false
   # Cache TTL in seconds
   cache_ttl_seconds: 3600
 
@@ -37,7 +39,7 @@ agents:
   architecture:
     provider: "openrouter"
     model: "nvidia/nemotron-3-nano-30b-a3b:free"
-    max_tokens: 6000  # Optimized for architecture design
+    max_tokens: 12000  # Raised so the architecture agent can emit detailed implementation-grade specs
     temperature: 0.1
     timeout: 600
     capabilities: ["reasoning"]
@@ -154,7 +156,7 @@ validation:
       - "has_tech_stack"
       - "has_api_contracts"
       - "architecture_frozen"
-  
+
   design:
     required_artifacts:
       - "design/DESIGN_RESEARCH.md"

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from mummy.workflow.state_machine import (
     WorkflowState,
+    DomainPhase,
     FrontendPhase,
     BackendPhase,
     TestingPhase,
@@ -21,7 +22,9 @@ from mummy.workflow.state_machine import (
     get_valid_transitions,
     FRONTEND_PHASES_CONFIG,
     BACKEND_PHASES_CONFIG,
+    DOMAIN_PHASES_CONFIG,
     TESTING_PHASES_CONFIG,
+    get_domain_phase_sequence,
 )
 
 
@@ -73,6 +76,41 @@ class TestFrontendPhase:
             assert config["max_tokens"] > 0
 
 
+class TestDomainPhase:
+    """Tests for domain-first workflow phases."""
+
+    def test_domain_phases_exist(self):
+        expected_phases = [
+            "platform_foundation",
+            "auth_identity",
+            "org_rbac",
+            "projects_workflows",
+            "tasks_execution",
+            "communication_realtime",
+            "notifications_integrations",
+            "analytics_reporting",
+            "admin_billing",
+            "experience_accessibility",
+        ]
+
+        for phase_name in expected_phases:
+            assert any(phase.value == phase_name for phase in DomainPhase)
+
+    def test_domain_phase_config(self):
+        for phase in DomainPhase:
+            config = DOMAIN_PHASES_CONFIG.get(phase)
+            assert config is not None
+            assert "dependencies" in config
+            assert "legacy_backend_phases" in config
+            assert "legacy_frontend_phases" in config
+
+    def test_domain_phase_sequence_is_dependency_ordered(self):
+        sequence = get_domain_phase_sequence()
+        assert sequence[0] == DomainPhase.PLATFORM_FOUNDATION
+        assert sequence[1] == DomainPhase.AUTH_IDENTITY
+        assert sequence[2] == DomainPhase.ORG_RBAC
+
+
 class TestBackendPhase:
     """Tests for BackendPhase enum."""
     
@@ -106,6 +144,12 @@ class TestStateTransitions:
     def test_valid_transition_planning_to_architecture(self):
         """Test valid transition from PLANNING to ARCHITECTURE."""
         assert is_valid_transition(WorkflowState.PLANNING, WorkflowState.ARCHITECTURE)
+
+    def test_architecture_transitions_directly_to_design_research(self):
+        """Architecture should flow directly to design research."""
+        transitions = get_valid_transitions(WorkflowState.ARCHITECTURE)
+        assert WorkflowState.DESIGN_RESEARCH in transitions
+        assert WorkflowState.SEARCH_ARCHITECTURE not in transitions
     
     def test_valid_transition_to_failed(self):
         """Test that transition to FAILED is always valid."""

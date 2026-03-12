@@ -1,0 +1,37 @@
+{
+  "name": "react-enterprise-shell",
+  "template_type": "react-typescript",
+  "version": "1.0.0",
+  "description": "Enterprise React frontend shell with auth providers, permission gates, theme, and dashboard primitives.",
+  "checksum": "dev-react-enterprise-shell",
+  "category": "frontend",
+  "tags": ["frontend", "enterprise", "react", "dashboard", "accessibility"],
+  "template_role": "frontend-enterprise",
+  "base_template": "react-typescript-starter",
+  "project_profiles": ["enterprise"],
+  "tech_stack": {
+    "frontend_framework": "react",
+    "css_framework": "tailwind",
+    "use_typescript": true
+  },
+  "features": [
+    "responsive ui",
+    "dark mode",
+    "i18n",
+    "accessibility",
+    "dashboard"
+  ],
+  "domain_packs": [
+    "experience_accessibility",
+    "projects_workflows",
+    "tasks_execution",
+    "communication_realtime",
+    "analytics_reporting",
+    "admin_billing"
+  ],
+  "adapter_packs": [
+    "graphql",
+    "openapi",
+    "webrtc"
+  ]
+}

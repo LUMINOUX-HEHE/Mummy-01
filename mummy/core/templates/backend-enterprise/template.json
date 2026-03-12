@@ -1,0 +1,46 @@
+{
+  "name": "nestjs-enterprise-platform",
+  "template_type": "nestjs",
+  "version": "1.0.0",
+  "description": "Enterprise NestJS backend foundation with tenancy, audit, search, and domain test gates.",
+  "checksum": "dev-nestjs-enterprise-platform",
+  "category": "backend",
+  "tags": ["backend", "enterprise", "nestjs", "rbac", "sso"],
+  "template_role": "backend-enterprise",
+  "base_template": "nestjs-starter",
+  "project_profiles": ["enterprise"],
+  "tech_stack": {
+    "backend_framework": "nestjs",
+    "use_typescript": true,
+    "has_backend": true,
+    "has_database": true
+  },
+  "features": [
+    "multi-tenant",
+    "rbac",
+    "audit logs",
+    "billing",
+    "graphql",
+    "openapi"
+  ],
+  "domain_packs": [
+    "auth_identity",
+    "org_rbac",
+    "projects_workflows",
+    "tasks_execution",
+    "communication_realtime",
+    "notifications_integrations",
+    "analytics_reporting",
+    "admin_billing"
+  ],
+  "adapter_packs": [
+    "oauth",
+    "stripe",
+    "redis",
+    "elasticsearch",
+    "s3",
+    "gcs",
+    "graphql",
+    "webrtc"
+  ]
+}
