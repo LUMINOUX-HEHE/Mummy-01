@@ -2525,5 +2525,5 @@ mummy/
 
 ## Development
 
-MUMMY is under active development. I am working on this project everything for better results!
+MUMMY is under active development. I am working on this project everyday for better results!
 
