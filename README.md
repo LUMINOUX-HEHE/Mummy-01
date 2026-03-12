@@ -2523,20 +2523,7 @@ mummy/
 
 ---
 
-## License
+## Development
 
-See [`LICENSE`](mummy/LICENSE) for details.
+MUMMY is under active development. I am working on this project everything for better results!
 
----
-
-## Contributing
-
-Contributions are welcome! Please read our contributing guidelines before submitting PRs.
-
----
-
-## Support
-
-- 📖 Documentation: [docs.mummy.ai](https://docs.mummy.ai)
-- 💬 Discord: [Join our community](https://discord.gg/mummy)
-- 🐛 Issues: [Report bugs](https://github.com/your-repo/mummy/issues)
